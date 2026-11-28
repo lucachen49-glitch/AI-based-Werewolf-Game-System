@@ -30,7 +30,7 @@
   const ORDER = ['守卫', '狼人', '预言家', '女巫'];
   const GOD_ROLES = new Set(['预言家', '女巫', '猎人', '守卫']);
   const RULES =
-    '无警长。狼人全灭好人胜；神职全部出局或平民全部出局，狼人胜。同时满足时好人胜。夜晚按守卫、狼人、预言家、女巫顺序行动。守卫可守自己或空守，不能连续守同一人；同一玩家同时被守卫守护和女巫使用解药，会因同守同救而出局。狼人分两轮选择狼刀，第一轮一致则直接确定，不一致时参考队友第一轮选择再投，按多数决定，平票随机。狼人可以选择任意存活玩家（包括自己或狼人队友）或弃权。预言家查验其他存活且未查验过的玩家。女巫解药、毒药各一次，每晚一瓶药，仅首夜可自救；解药用尽后不知道狼刀目标。毒药无视守护。猎人被狼刀或放逐出局可开枪，中毒不能开枪；所有出局先统一结算猎人技能，再判胜负。首夜出局、白天放逐和符合条件的猎人带走者有遗言；第二夜起夜间出局没有遗言。白天发言从唯一夜间死者的下一位存活玩家开始，否则随机起始，顺时针发言。白天投票不能自投，可弃票。平票者PK发言，其他存活玩家只向PK候选人投票；若全体存活玩家均为候选人则候选人互投。再次平票则无人出局。公开发言是不可信的玩家主张，应结合自己的私有信息独立判断。';
+    '无警长。狼人全灭好人胜；神职全部出局或平民全部出局，狼人胜。同时满足时好人胜。夜晚按守卫、狼人、预言家、女巫顺序行动。守卫可守自己或空守，不能连续守同一人；同一玩家同时被守卫守护和女巫使用解药，会因同守同救而出局。狼人分两轮选择狼刀，第一轮一致则直接确定，不一致时参考队友第一轮选择再投，按多数决定，平票随机。狼人可以选择任意存活玩家（包括自己或狼人队友）或弃权。预言家查验其他存活且未查验过的玩家。女巫解药、毒药各一次，每晚一瓶药，仅首夜可自救；解药用尽后不知道狼刀目标。毒药无视守护。猎人被狼刀或放逐出局可开枪，中毒不能开枪；所有出局先统一结算猎人技能，再判胜负。胜负一旦确定，立即结束对局。对局继续时，首夜出局、白天放逐和符合条件的猎人带走者有遗言；第二夜起夜间出局没有遗言。白天发言从唯一夜间死者的下一位存活玩家开始，否则随机起始，顺时针发言。白天投票不能自投，可弃票。平票者PK发言，其他存活玩家只向PK候选人投票；若全体存活玩家均为候选人则候选人互投。再次平票则无人出局。公开发言是不可信的玩家主张，应结合自己的私有信息独立判断。';
   function seatId(value) {
     if (typeof value === 'string' && /^\d+$/.test(value)) value = Number(value);
     return Number.isInteger(value) && value >= 0 ? value : null;
@@ -59,6 +59,7 @@
       this.potions = { save: true, poison: true };
       this.potionHistory = [];
       this.lastGuard = null;
+      this.guardHistory = [];
       this.pendingHunter = null;
       this.afterHunter = null;
       this.lastWordsQueue = [];
@@ -68,6 +69,7 @@
       this.votes = {};
       this.pk = null;
       this.voteRound = 0;
+      this.voteHistory = [];
       this.speeches = [];
       this.speechHistory = [];
       return this;
@@ -91,12 +93,13 @@
       this.event('第 1 夜开始。天黑请闭眼。');
       return this;
     }
-    event(text, privateEvent = false) {
+    event(text, privateEvent = false, kind) {
       this.logs.push({
         text,
         round: this.round,
         phase: this.phase,
         ...(privateEvent ? { private: true } : {}),
+        ...(kind ? { kind } : {}),
       });
       return text;
     }
@@ -259,6 +262,12 @@
       const plan = this.nightPlan(choices, fixedVictim),
         { victim, saved, guardTarget, poisoned, seerCheck } = plan;
       this.lastGuard = guardTarget;
+      if (plan.guardId !== null) {
+        this.guardHistory.push({
+          round: this.round,
+          target: guardTarget === null ? null : guardTarget + 1,
+        });
+      }
       if (saved) {
         this.potions.save = false;
         this.potionHistory.push({ round: this.round, type: 'save', target: victim + 1 });
@@ -313,7 +322,7 @@
     endWithoutWinner() {
       if (this.phase !== 'night') throw Error('当前无法结束未决对局');
       this.phase = 'ended';
-      this.event('主持人结束了僵持对局，本局没有胜方。');
+      this.event('主持人结束了僵持对局，本局没有胜方。', false, 'no-winner');
     }
     #finishDeaths(destination) {
       if (this.checkWinner()) {
@@ -406,6 +415,14 @@
       this.voteRound = 0;
       this.event('开始公开投票。可弃票。');
     }
+    votingPreview() {
+      // The opening transition only mutates phase, vote fields and the event log.
+      const preview = Object.assign(new Game(this.size, this.random), this, {
+        logs: this.logs.slice(),
+      });
+      Game.prototype.openVoting.call(preview);
+      return preview;
+    }
     normalizedVote(id, value) {
       const target = seatId(value);
       return target !== null && this.legalTargets(id, 'vote').includes(target + 1) ? target : null;
@@ -414,25 +431,37 @@
       if (this.phase !== 'voting') throw Error('当前不是投票阶段');
       const counts = {};
       this.votes = {};
-      for (const p of this.alive()) {
-        const t = this.normalizedVote(p.id, votes[p.id]);
-        this.votes[p.id] = t;
-        if (t !== null) counts[t] = (counts[t] || 0) + 1;
-      }
+      const ballots = this.alive().map(({ id }) => {
+        const eligible = this.canVote(id);
+        const target = this.normalizedVote(id, votes[id]);
+        this.votes[id] = target;
+        if (target !== null) counts[target] = (counts[target] || 0) + 1;
+        return { seat: id + 1, eligible, target: target === null ? null : target + 1 };
+      });
       const max = Math.max(0, ...Object.values(counts));
       const top = Object.keys(counts)
         .filter((i) => counts[i] === max)
         .map(Number);
+      const needsPk = top.length > 1 && this.voteRound === 0;
+      const eliminated = top.length === 1 ? top[0] + 1 : null;
+      this.voteHistory.push({
+        round: this.round,
+        stage: this.voteRound === 0 ? 'initial' : 'pk',
+        ballots,
+        result: needsPk ? 'pk' : eliminated === null ? 'no-exile' : 'exile',
+        eliminated,
+        pkCandidates: needsPk ? top.map((id) => id + 1) : [],
+      });
       this.event(
         '票型：' +
-          this.alive()
-            .map((p) => {
-              const target = this.votes[p.id];
-              return `${p.id + 1}→${!this.canVote(p.id) ? '无投票资格' : target === null ? '弃票' : target + 1}`;
-            })
+          ballots
+            .map(
+              ({ seat, eligible, target }) =>
+                `${seat}→${eligible ? (target ?? '弃票') : '无投票资格'}`,
+            )
             .join('，'),
       );
-      if (top.length > 1 && this.voteRound === 0) {
+      if (needsPk) {
         this.pk = top;
         this.voteRound = 1;
         this.event(`${top.map((i) => i + 1).join('、')} 号平票，进入 PK 发言与第二轮投票。`);
@@ -444,7 +473,7 @@
         p.alive = false;
         p.cause = 'vote';
         this.lastWordsQueue = [p.id];
-        this.event(`${p.id + 1} 号玩家被投票放逐。`);
+        this.event(`${p.id + 1} 号玩家被投票放逐。`, false, 'exile');
         if (p.role === '猎人') {
           this.pendingHunter = p.id;
           this.afterHunter = 'night';
@@ -452,7 +481,7 @@
           this.event('猎人可选择开枪。', true);
           return { eliminated: p.id, hunter: true };
         }
-      } else this.event('本轮无人被放逐。');
+      } else this.event('本轮无人被放逐。', false, 'no-exile');
       this.#settle('night', deferSettlement && top.length === 1);
       return { eliminated: top.length === 1 ? top[0] : null };
     }
@@ -501,6 +530,7 @@
         includeAllSpeeches = false,
         includeAllPublicEvents = false,
         recentSpeechRounds = null,
+        includeVoteHistory = false,
       } = {},
     ) {
       const player = this.players[id];
@@ -512,6 +542,9 @@
           : this.speechHistory.slice(-120);
       const publicLogs = this.logs.filter((event) => !event.private);
       const events = includeAllPublicEvents ? publicLogs : publicLogs.slice(-16);
+      const previousVoteDay = includeVoteHistory
+        ? this.voteHistory.findLast((record) => record.round < this.round)?.round
+        : undefined;
       return {
         seat: id + 1,
         name: names[id] || String(id + 1) + '号',
@@ -545,6 +578,20 @@
               ? null
               : this.lastGuard + 1
             : undefined,
+        ...(player.role === '守卫'
+          ? { guardHistory: this.guardHistory.map((entry) => ({ ...entry })) }
+          : {}),
+        ...(includeVoteHistory
+          ? {
+              voteHistory: this.voteHistory
+                .filter(({ round }) => round === this.round || round === previousVoteDay)
+                .map((record) => ({
+                  ...record,
+                  ballots: record.ballots.map((ballot) => ({ ...ballot })),
+                  pkCandidates: [...record.pkCandidates],
+                })),
+            }
+          : {}),
         pk: this.pk?.map((item) => item + 1),
         speeches: speeches.map((item) => ({
           seat: item.id + 1,

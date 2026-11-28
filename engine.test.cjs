@@ -162,6 +162,38 @@ test('女巫用药记录只包含实际扣药，返回独立副本并在重开�
   assert.deepEqual(g.context(nextWitch.id).potionHistory, []);
 });
 
+test('守卫可查完整的已结算守护记录，空守单独记录，重开清空', () => {
+  const g = fixed(12);
+  const guard = g.players.find((p) => p.role === '守卫').id;
+  const villager = g.players.find((p) => p.role === '平民').id;
+  const targets = [null, 11, 10, 2];
+  for (const target of targets) {
+    const choices = { [guard]: { target: target === null ? null : target - 1 } };
+    const previous = g.context(guard).guardHistory;
+    g.nightPlan(choices, null);
+    g.nightPlan(choices, null);
+    assert.deepEqual(g.context(guard).guardHistory, previous);
+    g.resolveNight(choices, null);
+    assert.equal(g.context(guard).lastGuard, target);
+    g.openVoting();
+    g.resolveVotes();
+  }
+  const expected = targets.map((target, i) => ({ round: i + 1, target }));
+  const view = g.context(guard).guardHistory;
+  assert.deepEqual(view, expected);
+  view[0].target = 12;
+  assert.deepEqual(g.context(guard).guardHistory, expected);
+  assert.equal(Object.hasOwn(g.context(villager), 'guardHistory'), false);
+  g.resolveNight({}, guard);
+  assert.deepEqual(g.context(guard).guardHistory, [...expected, { round: 5, target: null }]);
+  g.openVoting();
+  g.resolveVotes();
+  g.resolveNight({}, null);
+  assert.equal(g.context(guard).guardHistory.length, 5);
+  g.reset().start();
+  assert.deepEqual(g.context(g.players.find((p) => p.role === '守卫').id).guardHistory, []);
+});
+
 test('夜间无效目标与药水限制在展示和结算采用相同规则', () => {
   const g = fixed(12);
   g.lastGuard = 8;
@@ -395,6 +427,58 @@ test('首轮平票 PK、二轮平票无人出局，PK 候选人不能投票', ()
     .at(-1);
   assert.match(publicTally.text, /3→无投票资格，4→无投票资格/);
 });
+test('公开结构化票型按日保留首投与复投，区分弃票和无资格', () => {
+  const g = fixed(12);
+  const history = () => g.context(0, [], { includeVoteHistory: true }).voteHistory;
+  g.resolveNight({}, null);
+  g.openVoting();
+  g.resolveVotes();
+  g.resolveNight({}, null);
+  g.openVoting();
+  g.resolveVotes();
+  g.resolveNight({}, null);
+  for (const id of [0, 4, 6, 10]) g.players[id].alive = false;
+  g.openVoting();
+  assert.deepEqual(
+    history().map(({ round }) => round),
+    [2],
+  );
+  assert.deepEqual(history()[0].ballots[0], { seat: 1, eligible: true, target: null });
+
+  g.resolveVotes({ 1: 3, 2: 11, 3: 11, 5: 3, 7: 11, 8: 11, 9: 3, 11: 3 });
+  const first = history().at(-1);
+  assert.equal(first.stage, 'initial');
+  assert.equal(first.result, 'pk');
+  assert.deepEqual(first.pkCandidates, [4, 12]);
+  assert.equal(first.ballots.filter(({ target }) => target === 4).length, 4);
+  assert.equal(first.ballots.filter(({ target }) => target === 12).length, 4);
+  assert.equal(
+    first.ballots.every(({ eligible }) => eligible),
+    true,
+  );
+
+  g.resolveVotes({ 1: 3, 2: 11, 3: 11, 5: 3, 7: 11, 8: 11, 9: 3, 11: 3 });
+  const [, runoff] = history();
+  assert.equal(runoff.stage, 'pk');
+  assert.equal(runoff.result, 'no-exile');
+  assert.equal(runoff.eliminated, null);
+  assert.equal(runoff.ballots.filter(({ target }) => target === 4).length, 3);
+  assert.equal(runoff.ballots.filter(({ target }) => target === 12).length, 3);
+  assert.deepEqual(
+    runoff.ballots.filter(({ target }) => target === null),
+    [
+      { seat: 4, eligible: false, target: null },
+      { seat: 12, eligible: false, target: null },
+    ],
+  );
+  assert.deepEqual(
+    history().map(({ round }) => round),
+    [3, 3],
+  );
+  runoff.ballots[2].eligible = true;
+  assert.equal(history().at(-1).ballots[2].eligible, false);
+});
+
 test('自投与出局玩家选票无效，全员弃票进入下一夜', () => {
   const g = fixed();
   g.phase = 'discussion';
@@ -411,6 +495,7 @@ test('最终狼人被放逐，好人获胜', () => {
   g.resolveVotes({ 1: 2, 2: 1, 3: 1, 4: 1, 5: 1 });
   assert.equal(g.winner, '好人');
   assert.equal(g.phase, 'ended');
+  assert.deepEqual(g.lastWordsQueue, []);
 });
 test('平民全部出局时狼人胜', () => {
   const g = fixed();

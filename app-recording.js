@@ -513,7 +513,7 @@ function ruleSections(room) {
       : []),
     [
       '胜负与信息',
-      '狼人全部出局，好人获胜。神职全部出局或平民全部出局，狼人获胜。两种胜利条件同时满足时好人获胜。AI 只读取自己的身份、技能信息及公开发言票型；狼人还知道自己的队友。',
+      '狼人全部出局，好人获胜。神职全部出局或平民全部出局，狼人获胜。两种胜利条件同时满足时好人获胜。出局技能结算后先判胜负，胜负确定后立即结束对局。AI 只读取自己的身份、技能信息及公开发言票型；狼人还知道自己的队友。',
     ],
     [
       '自动观战',
@@ -649,41 +649,68 @@ function cancelPreparedSpeech() {
   endAgentAttempt(prepared.attempt);
 }
 
-function prepareNextSpeech(id, sequence) {
-  if (profiles[id].control !== 'api' || !speechSequenceCurrent(sequence)) return;
-  cancelPreparedSpeech();
+function prepareAgentAction(id, task, sequence, extra = {}) {
   const prepared = {
     ...sequence,
     id,
+    task,
     signature: speechConfigSignature(profiles[id]),
     status: 'preparing',
     active: false,
     attempt: null,
     promise: null,
   };
-  preparedSpeech = prepared;
-  prepared.promise = requestAgentDecision(id, 'speech', {}, sequence.token, prepared).then(
+  prepared.promise = requestAgentDecision(id, task, extra, sequence.token, prepared).then(
     (outcome) => {
-      if (preparedSpeech === prepared && speechSequenceCurrent(prepared)) {
+      if (speechSequenceCurrent(prepared)) {
         prepared.status = outcome.error || prepared.invalidated ? 'failed' : 'ready';
         renderAction();
       }
       return outcome;
     },
   );
+  return prepared;
 }
 
-async function aiSpeeches(pkOnly = false, token = epoch) {
+function prepareNextSpeech(id, sequence) {
+  if (
+    id === undefined ||
+    profiles[id].control !== 'api' ||
+    !speechSequenceCurrent(sequence) ||
+    (preparedSpeech?.id === id && speechSequenceCurrent(preparedSpeech))
+  )
+    return;
+  cancelPreparedSpeech();
+  preparedSpeech = prepareAgentAction(id, 'speech', sequence);
+  renderAction();
+}
+
+function speechSequence(token) {
+  return { token, round: game.round, phase: game.phase, pk: game.pk?.join(',') || '' };
+}
+
+function speechActors(pkOnly) {
   const lastWords = game.phase === 'lastWords';
   const order = lastWords ? game.lastWordsQueue : pkOnly ? game.pk : game.speechOrder;
   const orderedPlayers =
     lastWords || order?.length ? order.map((id) => game.players[id]) : game.alive();
-  const actors = lastWords
+  return lastWords
     ? [...orderedPlayers]
     : orderedPlayers.filter(
         (p) => p.alive && !game.speeches.some((s) => s.id === p.id && s.pk === pkOnly),
       );
-  const sequence = { token, round: game.round, phase: game.phase, pk: game.pk?.join(',') || '' };
+}
+
+function prepareFirstSpeech(token, pkOnly = false) {
+  if (paused || token !== epoch) return;
+  if (pkOnly ? !game.pk : !['discussion', 'lastWords'].includes(game.phase)) return;
+  prepareNextSpeech(speechActors(pkOnly)[0]?.id, speechSequence(token));
+}
+
+async function aiSpeeches(pkOnly = false, token = epoch, prepareVote = false) {
+  const lastWords = game.phase === 'lastWords';
+  const actors = speechActors(pkOnly);
+  const sequence = speechSequence(token);
   try {
     for (let index = 0; index < actors.length; index++) {
       if (!speechSequenceCurrent(sequence)) return;
@@ -711,7 +738,8 @@ async function aiSpeeches(pkOnly = false, token = epoch) {
       renderAll();
       if (!(await waitForTurn(token, 0)) || !speechSequenceCurrent(sequence)) return;
       const next = actors[index + 1];
-      if (next && !lastWords) prepareNextSpeech(next.id, sequence);
+      if (next) prepareNextSpeech(next.id, sequence);
+      else if (prepareVote) startVoteCollection(token);
       await showPlayerSpeech(transcript.at(-1), { token });
       if (!speechSequenceCurrent(sequence)) return;
       activeSeat = null;

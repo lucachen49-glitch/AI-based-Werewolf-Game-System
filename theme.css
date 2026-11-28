@@ -730,7 +730,8 @@ textarea {
   box-shadow: 0 6px 20px #0008;
   display: grid;
   place-items: center;
-  animation: deal-flight 0.7s cubic-bezier(0.2, 0.65, 0.3, 1) var(--delay) both;
+  animation: deal-flight var(--deal-flight-duration) cubic-bezier(0.2, 0.65, 0.3, 1)
+    calc(var(--delay) - var(--deal-elapsed)) both paused;
 }
 .deal-card i {
   font-style: normal;
@@ -801,6 +802,14 @@ textarea {
   margin: 7px 0 0;
   max-height: 75px;
   overflow: hidden;
+}
+@keyframes deal-appear {
+  from {
+    visibility: hidden;
+  }
+  to {
+    visibility: visible;
+  }
 }
 .phase-cinematic p:empty {
   display: none;
@@ -1193,7 +1202,9 @@ textarea {
   .scene-effect * {
     animation: none !important;
   }
-  .deal-card {
+  .scene-effect .deal-card {
+    animation: deal-appear var(--deal-flight-duration) step-end
+      calc(var(--delay) - var(--deal-elapsed)) both paused !important;
     opacity: 1;
     transform: translate(-50%, -50%);
   }

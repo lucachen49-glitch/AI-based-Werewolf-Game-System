@@ -29,6 +29,11 @@ const validationRules = {
     expected: 'non_empty_string',
     reason: 'speech 发言为空或仅有空白',
   },
+  SPEECH_SEAT_MISMATCH: {
+    field: 'speech',
+    expected: 'current_speaker_seat',
+    reason: '发言开头自报座号与当前席位不符',
+  },
   TARGET_REQUIRED: { field: 'target', expected: 'seat_or_null', reason: '缺少 target 目标字段' },
   TARGET_TYPE: {
     field: 'target',

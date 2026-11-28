@@ -1016,6 +1016,119 @@ test('遗言后入夜、猎人结算终局和 PK 发言均按各自阶段处理�
   });
 });
 
+test('六与十二人发牌只在落座时响，翻牌最后一张用收尾轻扣', async (t) => {
+  for (const seats of [6, 12]) {
+    await t.test(String(seats), async () => {
+      const { context } = setup(new Map(), false);
+      const read = (code) => vm.runInContext(code, context);
+      const cues = [];
+      context.captureCue = (name, id) => cues.push({ name, id });
+      context.driveDeal = async (duration, token, valid, ignorePause, advance) => {
+        const landing = (i) => 700 + 110 * i;
+        for (let i = 0; i < seats; i++) {
+          advance((landing(i) - 1) / duration);
+          assert.equal(cues.length, i + 1);
+          advance((landing(i) + 1) / duration);
+          assert.equal(cues.length, i + 2);
+        }
+        return valid();
+      };
+      prepareAuto(context, seats);
+      await read('effects.play=captureCue; presentationWait=driveDeal; animateDeal(epoch)');
+      assert.deepEqual(
+        cues.map((cue) => cue.name),
+        ['shuffle', ...Array.from({ length: seats }, (_, i) => (i % 2 ? 'deal-alt' : 'deal'))],
+      );
+      context.waitImmediately = async () => true;
+      await read('presentationWait=waitImmediately; game.start(); revealDeal(epoch)');
+      assert.deepEqual(
+        cues.slice(seats + 1).map((cue) => cue.name),
+        [...Array(seats - 1).fill('flip'), 'flip-last'],
+      );
+      assert.equal(new Set(cues.map((cue) => cue.id)).size, cues.length);
+    });
+  }
+});
+
+test('公开结算按实际结果区分音效，第二轮平票与全员弃票共用无人放逐', async (t) => {
+  for (const [label, votes, expected] of [
+    ['放逐', [2, 2, 3, 2, 2, 2], ['exile']],
+    ['弃票', [], ['no-exile']],
+    ['两次平票', [2, 2, 3, 2, 3, 3], ['pk', 'no-exile']],
+  ]) {
+    await t.test(label, async () => {
+      const { context } = setup(new Map(), false);
+      const read = (code) => vm.runInContext(code, context);
+      const cues = [];
+      context.captureCue = (name) => cues.push(name);
+      context.ballot = votes;
+      prepareAuto(context, 6);
+      await read(`
+        game.start();
+        game.players.forEach((player, i) => player.role = Nightfall.ROLES[6][i]);
+        game.resolveNight({}, null);
+        game.openVoting();
+        setPerspective('public');
+        effects.play = captureCue;
+        voiceEnabled = false;
+        localDecision = (id, task) => task === 'speech'
+          ? { speech: 'PK 发言' }
+          : { target: (game.voteRound ? [2, 2, null, null, 3, 3] : ballot)[id] ?? null };
+        syncLogs();
+        (async () => {
+          await flushCommentary(epoch);
+          await vote(epoch);
+          if (game.pk) await vote(epoch);
+          await flushCommentary(epoch);
+        })()
+      `);
+      assert.deepEqual(cues.slice(0, 3), ['night', 'dawn', 'vote']);
+      assert.equal(
+        cues.filter((cue) => cue === 'vote-reveal').length,
+        label === '两次平票' ? 10 : 6,
+      );
+      assert.deepEqual(
+        cues.filter((cue) => ['pk', 'exile', 'no-exile'].includes(cue)),
+        expected,
+      );
+    });
+  }
+});
+
+test('主持人结束僵局只有中性终局音，出局遗言每批只响一次', async () => {
+  const { context } = setup(new Map(), false);
+  const read = (code) => vm.runInContext(code, context);
+  const cues = [];
+  context.captureCue = (name) => {
+    cues.push(name);
+    return true;
+  };
+  context.finishAtVoting = () => read('epoch++');
+  prepareAuto(context, 6);
+  await read(`
+    game.start();
+    game.players.forEach((player, i) => player.role = Nightfall.ROLES[6][i]);
+    effects.play = captureCue;
+    voiceEnabled = false;
+    localDecision = () => ({ speech: '遗言' });
+    game.resolveNight({ 3: { poison: 4 } }, 0);
+    vote = finishAtVoting;
+    syncLogs();
+    runGame(epoch)
+  `);
+  assert.equal(read('game.speechHistory.filter((line) => line.lastWords).length'), 2);
+  assert.equal(cues.filter((cue) => cue === 'last-words').length, 1);
+  cues.length = 0;
+  await read(`
+    reset(6);
+    game.start();
+    game.endWithoutWinner();
+    syncLogs();
+    flushCommentary(epoch)
+  `);
+  assert.deepEqual(cues, ['night', 'no-winner']);
+});
+
 test('三种试听文本不改变用户音色，只生成整句一次，嘴部锚点覆盖六位形象', async () => {
   const { context } = setup(new Map(), false, false),
     { audios, requests } = installNatural(context);

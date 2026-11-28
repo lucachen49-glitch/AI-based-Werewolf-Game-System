@@ -334,6 +334,38 @@ test('音效开关保存偏好，素材失败或禁止播放静默跳过，不�
   assert.equal(throws.play('wolf', 'x'), false);
   assert.doesNotThrow(() => throws.reset());
 });
+test('预加载的发牌音可复用，暂停打断启动后仍可恢复', async () => {
+  const audios = [];
+  class LoadingAudio {
+    constructor() {
+      audios.push(this);
+      this.plays = 0;
+    }
+    play() {
+      this.plays++;
+      if (this.plays === 1) return new Promise((resolve, reject) => (this.abort = reject));
+      return Promise.resolve();
+    }
+    pause() {
+      this.abort?.(Error('Play interrupted by pause'));
+    }
+  }
+  const effects = create({ AudioImpl: LoadingAudio });
+  effects.preload(['deal']);
+  effects.preload(['deal']);
+  assert.equal(audios.length, 1);
+  effects.unlock();
+  assert.equal(effects.play('deal', 'first'), true);
+  effects.pause(true);
+  await new Promise(setImmediate);
+  effects.pause(false);
+  assert.equal(audios[0].plays, 2);
+  audios[0].onended();
+  assert.equal(effects.play('deal', 'second'), true);
+  assert.equal(audios.length, 1);
+  assert.equal(audios[0].plays, 3);
+  effects.stop();
+});
 test('原创音效全部为本地有效短 WAV，静态白名单可访问而制作脚本不公开', async (t) => {
   const { createServer } = require('./server.cjs'),
     { once } = require('node:events');
@@ -345,19 +377,33 @@ test('原创音效全部为本地有效短 WAV，静态白名单可访问而制�
     server.close();
   });
   const base = 'http://127.0.0.1:' + server.address().port;
-  for (const name of names) {
-    const data = fs.readFileSync('assets/sfx/' + name + '.wav');
+  const { legacySources, source } = require('./soundfx.js');
+  for (const file of legacySources.filter((file) => !file.endsWith('-bell-v1.wav'))) {
+    const data = fs.readFileSync(file);
     assert.equal(data.toString('ascii', 0, 4), 'RIFF');
     assert.equal(data.toString('ascii', 8, 12), 'WAVE');
     const duration = (data.length - 44) / data.readUInt32LE(28);
-    assert.ok(duration > 0.1 && duration < 5, name);
-    const res = await fetch(base + '/assets/sfx/' + name + '.wav');
+    assert.ok(duration > 0.1 && duration < 5, file);
+    const res = await fetch(base + '/' + file);
     assert.equal(res.status, 200);
     assert.match(res.headers.get('content-type'), /audio\/wav/);
     assert.equal((await res.arrayBuffer()).byteLength, data.length);
   }
-  const { source } = require('./soundfx.js'),
-    newFiles = new Set();
+  const newFiles = new Set();
+  const shortDurations = {
+    shuffle: 0.32,
+    deal: 0.08,
+    'deal-alt': 0.08,
+    flip: 0.065,
+    'flip-last': 0.11,
+    dawn: 0.46,
+    'vote-reveal': 0.14,
+    pk: 0.34,
+    exile: 0.3,
+    'no-exile': 0.32,
+    'last-words': 0.22,
+    'no-winner': 0.35,
+  };
   for (const name of names) {
     const file = source(name),
       data = fs.readFileSync(file),
@@ -366,10 +412,11 @@ test('原创音效全部为本地有效短 WAV，静态白名单可访问而制�
     assert.match(res.headers.get('content-type'), /audio\/wav/);
     assert.equal(data.toString('ascii', 0, 4), 'RIFF');
     assert.equal(data.toString('ascii', 8, 12), 'WAVE');
-    assert.equal((data.length - 44) / data.readUInt32LE(28), 0.4, name);
+    const duration = (data.length - 44) / data.readUInt32LE(28);
+    assert.ok(Math.abs(duration - (shortDurations[name] ?? 0.4)) <= 1 / 44100, name);
     let peak = 0;
     for (let i = 44; i < data.length; i += 2) peak = Math.max(peak, Math.abs(data.readInt16LE(i)));
-    assert.ok(peak > 17500 && peak < 18500, name);
+    assert.ok(peak > (shortDurations[name] ? 9000 : 17500) && peak < 18500, name);
     assert.ok(Math.abs(data.readInt16LE(44)) < 100, name);
     assert.ok(Math.abs(data.readInt16LE(data.length - 2)) < 100, name);
     assert.deepEqual(Buffer.from(await res.arrayBuffer()), data);

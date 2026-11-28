@@ -160,7 +160,6 @@ function recordingTranscriptEnd(id, status = 'played') {
   const entry = session.transcriptEntries.find((item) => item.id === id);
   if (!entry) return;
   const ended = recordingTimelineNow(session);
-  const changed = [];
   recordingTranscriptUpdate(id, {
     endedMs: Math.max(entry.startedMs, ended),
     durationMs: Math.max(0, ended - entry.startedMs),
@@ -171,6 +170,7 @@ function recordingTranscriptEnd(id, status = 'played') {
 function recordingTranscriptFinalize(session) {
   if (!session) return;
   const ended = recordingTimelineNow(session);
+  const changed = [];
   for (const entry of session.transcriptEntries) {
     if (!entry.endedMs) {
       entry.endedMs = Math.max(entry.startedMs, ended);
@@ -179,7 +179,7 @@ function recordingTranscriptFinalize(session) {
       changed.push(entry);
     }
   }
-  recordingTranscriptUpload(session, changed);
+  if (changed.length) recordingTranscriptUpload(session, changed);
 }
 function recordingTranscriptPendingIds() {
   const ids = new Set([

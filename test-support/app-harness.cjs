@@ -418,6 +418,7 @@ function votingHarness(
     ignoreAbort = false,
     extraSpeeches = 0,
     historyContext = 'recent',
+    realSpeeches = false,
   } = {},
 ) {
   const { context } = setup(new Map(), false, true, false, true),
@@ -430,7 +431,9 @@ function votingHarness(
       size +
       ');game.start();game.players.forEach((p,i)=>p.role=Nightfall.ROLES[' +
       size +
-      '][i]);game.phase="discussion";game.players.forEach(p=>game.addSpeech(p.id,"公开完整发言"+(p.id+1)));game.openVoting();busy=true;turnDelay=0;portraitMode=true;flushCommentary=async()=>true;aiSpeeches=async()=>{};profiles.slice(0,' +
+      '][i]);game.phase="discussion";game.players.forEach(p=>game.addSpeech(p.id,"公开完整发言"+(p.id+1)));game.openVoting();busy=true;turnDelay=0;portraitMode=true;flushCommentary=async()=>true;' +
+      (realSpeeches ? '' : 'aiSpeeches=async()=>{};') +
+      'profiles.slice(0,' +
       size +
       ').forEach((p,i)=>Object.assign(p,{control:"api",endpoint:"https://example.test/v1",model:"seat-"+(i+1),key:"private-key-"+(i+1),reasoningEffort:i%2?"high":"xhigh",historyContext:"' +
       historyContext +

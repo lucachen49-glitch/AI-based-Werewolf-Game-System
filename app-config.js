@@ -612,6 +612,12 @@ function saveAgent() {
     return;
   }
   invalidateVoteAgent(selectedAgent);
+  const nightPreparation = preparedNightActions.get(selectedAgent);
+  if (nightPreparation && speechConfigSignature(p) !== nightPreparation.signature) {
+    nightPreparation.invalidated = true;
+    nightPreparation.attempt.stopCode = 'AGENT_CONFIG_CHANGED';
+    nightPreparation.attempt.controller.abort();
+  }
   const preparationChanged =
     preparedSpeech?.id === selectedAgent && speechConfigSignature(p) !== preparedSpeech.signature;
   if (preparationChanged) {

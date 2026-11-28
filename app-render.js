@@ -123,6 +123,8 @@ function addSpeech(id, text) {
   text = limitSpeech(text);
   transcript.push({
     id,
+    seat: id + 1,
+    name: name(id),
     text,
     time: stamp(),
     round: game.round,

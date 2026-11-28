@@ -219,25 +219,28 @@
     } else if (/^天亮了/.test(text)) {
       kind = 'dawn';
       text = text.replace(/^天亮了。/, '天亮了，请睁眼。');
-      detail = ' 接下来先处理技能与胜负，再由存活玩家依次发言。';
+      detail =
+        ' 先结算出局技能，再判胜负。对局继续时，符合条件的玩家先发表遗言，随后开始白天发言。';
     } else if (/开始公开投票/.test(text)) {
       kind = 'voting';
       detail = ' 每位存活玩家可以投票或弃票，不能投自己。';
     } else if (/进入 PK/.test(text)) {
       kind = 'pk';
       detail = ' 平票玩家补充发言，其他存活玩家再次投票。全员都是候选人时互投。';
-    } else if (/无人被放逐/.test(text)) {
-      kind = 'exile';
+    } else if (log.kind === 'no-exile') {
+      kind = 'no-exile';
       detail = ' 本轮没有玩家因投票出局。';
-    } else if (/被投票放逐/.test(text)) {
+    } else if (log.kind === 'exile') {
       kind = 'exile';
-      detail = ' 接下来会先处理出局技能和胜负，再决定是否进入下一夜。';
+      detail = ' 先结算出局技能，再判胜负。对局继续时，放逐遗言结束后进入下一夜。';
     } else if (/猎人(?:带走|放弃)/.test(text)) {
       kind = 'hunter-result';
       detail = ' 猎人技能已结算，接下来继续检查胜负。';
     } else if (/猎人.*(?:技能|开枪)/.test(text)) {
       kind = 'hunter';
       detail = ' 猎人可以选择一名存活玩家带走，也可以放弃。';
+    } else if (log.kind === 'no-winner') {
+      kind = 'no-winner';
     } else if (/阵营获胜/.test(text)) {
       kind = 'winner';
       detail = ' 本局结束，所有玩家身份现已揭晓。';
@@ -254,7 +257,11 @@
     };
   }
   function project(event, mode) {
-    return mode === 'god' ? event.godText : event.private ? '' : event.publicText;
+    return mode === 'god'
+      ? (event.godText ?? event.publicText)
+      : event.private
+        ? ''
+        : event.publicText;
   }
   return {
     readingTime,

@@ -1433,6 +1433,54 @@ test('六与十二人普通及PK发言仅提前一位，完整采用前文后才
       });
 });
 
+test('阶段公告期间启动首位遗言，并在上一段遗言播放期间准备下一位', async (t) => {
+  const h = speechPipeline(t, { size: 12, actors: [0, 1] });
+  const { context, read, chat, playbacks } = h;
+  let finishAnnouncement;
+  context.holdAnnouncement = () => new Promise((resolve) => (finishAnnouncement = resolve));
+  read(`
+    game.phase = 'lastWords';
+    game.lastWordsQueue = [0, 1];
+    game.players[0].alive = game.players[1].alive = false;
+    flushCommentary = holdAnnouncement;
+    const finishWords = game.finishLastWords.bind(game);
+    game.finishLastWords = () => { finishWords(); game.phase = 'ended'; };
+  `);
+  const running = read('runGame(epoch)');
+  t.after(async () => {
+    finishAnnouncement?.();
+    await running;
+  });
+  await until(() => chat.length === 1 && finishAnnouncement);
+  assert.equal(playbacks.length, 0);
+  assert.equal(JSON.parse(chat[0].body.messages[1].content).context.lastWords, true);
+  chat[0].speech('首位遗言');
+  await until(() => read('preparedSpeech.status') === 'ready');
+  finishAnnouncement();
+  await until(() => playbacks.length === 1 && chat.length === 2);
+  const next = JSON.parse(chat[1].body.messages[1].content).context;
+  assert.equal(next.lastWords, true);
+  assert.equal(next.speeches.at(-1).text, '首位遗言');
+  assert.equal(next.speeches.at(-1).lastWords, true);
+  chat[1].speech('下一段遗言');
+  await until(() => read('preparedSpeech.status') === 'ready');
+  assert.deepEqual(
+    playbacks.map((line) => line.id),
+    [0],
+  );
+  playbacks[0].finish();
+  await until(() => playbacks.length === 2);
+  playbacks[1].finish();
+  await until(() => read('game.phase') === 'ended');
+  finishAnnouncement();
+  await running;
+  assert.deepEqual(
+    playbacks.map((line) => line.id),
+    [0, 1],
+  );
+  assert.equal(chat.length, 2);
+});
+
 test('下一位慢响应接续同一请求和计时，当前发言结束后才切换人物', async (t) => {
   const h = speechPipeline(t, { actors: [0, 1] }),
     { read, chat, playbacks } = h;

@@ -357,6 +357,74 @@ test('狼人批次状态按当前席位显示，后续狼人不会复用第一�
   assert.equal(read('voteBatch'), null);
 });
 
+test('末位发言播放期间收普通票和PK票，到投票阶段才显示失败与揭票', async (t) => {
+  for (const pk of [false, true])
+    await t.test(pk ? 'PK复投' : '首轮', async (t) => {
+      const h = votingHarness(t, { pk, locals: pk ? [3] : [5], realSpeeches: true });
+      const { context, read, groups } = h;
+      let finishSpeech;
+      context.holdFinalSpeech = () => new Promise((resolve) => (finishSpeech = resolve));
+      read(`
+        showPlayerSpeech = holdFinalSpeech;
+        if (${pk}) {
+          game.voteRound = 1;
+          game.recordSpeech(1, '首位PK发言');
+        } else {
+          game.phase = 'discussion';
+          game.logs.pop();
+          game.speeches.pop();
+          game.speechHistory.pop();
+        }
+        localStoryDecision = () => ({ speech: '末位完整发言', target: null });
+      `);
+      const speaking = read(`aiSpeeches(${pk}, epoch, true)`);
+      t.after(() => finishSpeech?.());
+      await until(() => groups.length === 1 && finishSpeech);
+      const group = groups[0];
+      const livePhase = pk ? 'voting' : 'discussion';
+      assert.equal(read('game.phase'), livePhase);
+      assert.equal(read('voteBatchStatus()'), null);
+      assert.equal(read('votePresentation'), null);
+      assert.deepEqual(
+        group.requests.map((request) => request.action.seat).sort((a, b) => a - b),
+        pk ? [1, 3, 5, 6] : [1, 2, 3, 4, 5],
+      );
+      for (const request of group.requests) {
+        const snapshot = JSON.parse(request.messages[1].content).context;
+        assert.equal(snapshot.phase, 'voting');
+        assert.equal(snapshot.speeches.at(-1).text, '末位完整发言');
+        if (pk) assert.deepEqual(snapshot.allowedTargets, [2, 4]);
+        else assert.equal(snapshot.publicEvents.at(-1).text, '开始公开投票。可弃票。');
+        if (request.action.seat === 1) group.error(1);
+        else group.result(request.action.seat, null);
+      }
+      await until(() => read('voteBatch.items[0].status') === 'failed');
+      assert.equal(read('paused'), false);
+      assert.equal(read('voteBatchStatus()'), null);
+      finishSpeech();
+      await speaking;
+      if (!pk) read('game.openVoting()');
+      for (const request of group.requests) {
+        const expected = JSON.parse(
+          read(`JSON.stringify(buildAgentContext(${request.action.seat - 1}, 'vote'))`),
+        );
+        assert.deepEqual(JSON.parse(request.messages[1].content).context, expected);
+      }
+      const voting = h.start();
+      await until(() => read('paused'));
+      assert.equal(groups.length, 1);
+      assert.equal(read('voteBatch.items[2].status'), 'done');
+      read('retryAPI()');
+      await until(() => groups.length === 2);
+      assert.deepEqual(
+        groups[1].requests.map((request) => request.action.seat),
+        [1],
+      );
+      h.replyAll(groups[1]);
+      await voting;
+    });
+});
+
 test('超过120条的本局公开发言全部进入并发投票请求', async (t) => {
   const h = votingHarness(t, { size: 6, extraSpeeches: 125, historyContext: 'full' }),
     { groups } = h;

@@ -70,7 +70,8 @@ let apiWaiting = null,
   preparedSpeech = null,
   voteBatch = null;
 const decisionConfigs = new WeakMap(),
-  decisionAttempts = new WeakMap();
+  decisionAttempts = new WeakMap(),
+  preparedNightActions = new Map();
 let profiles = loadProfiles();
 let game = new Nightfall.Game(6),
   gameId = newGameId(),
@@ -310,36 +311,62 @@ function downloadGameFile(blob, filename) {
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+const lastGameLogsKey = 'nightfall-last-completed-game-v1';
+let lastGameLogs = null;
+try {
+  const saved = JSON.parse(sessionStorage.getItem(lastGameLogsKey));
+  if (saved?.public?.gameId && saved.public.gameId === saved.god?.gameId) lastGameLogs = saved;
+} catch {}
+
+function gameLogForDownload(perspective) {
+  if (game.phase === 'lobby') return lastGameLogs?.[perspective];
+  const snapshot = spectatorExport(perspective);
+  if (perspective === 'public') delete snapshot.roles;
+  return snapshot;
+}
+
+function rememberCompletedGame() {
+  lastGameLogs = { public: gameLogForDownload('public'), god: gameLogForDownload('god') };
+  try {
+    sessionStorage.setItem(lastGameLogsKey, JSON.stringify(lastGameLogs));
+  } catch {
+    // Keep the current tab's in-memory copy if the storage quota is exhausted.
+    try {
+      sessionStorage.removeItem(lastGameLogsKey);
+    } catch {}
+  }
+}
 $('downloadPublicLogBtn')?.addEventListener('click', () => {
-  const data = spectatorExport('public');
+  const data = gameLogForDownload('public');
+  if (!data) return;
   downloadGameFile(
     new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }),
-    '夜幕之下-公开对局日志.json',
+    `夜幕之下-${data.gameId}-公开对局日志.json`,
   );
 });
 $('downloadGameLogBtn')?.addEventListener('click', async () => {
   if (spectatorPrefs.perspective !== 'god') return;
-  const requestedGame = gameId;
+  const snapshot = gameLogForDownload('god');
+  if (!snapshot) return;
+  const requestedGame = snapshot.gameId;
+  const parts = [JSON.stringify({ type: 'game', ...snapshot }) + '\n'];
   try {
     const url = `/api/game-logs/${encodeURIComponent(requestedGame)}`;
     const response = await fetch(url, {
       cache: 'no-store',
       headers: { 'X-Nightfall-Diagnostics': 'host' },
     });
-    if (!response.ok) {
-      toast(
-        response.status === 404
-          ? '本局还没有 Agent 请求日志。'
-          : '本局日志暂时不可下载，请稍后重试。',
-      );
-      return;
-    }
-    const blob = await response.blob();
-    if (spectatorPrefs.perspective === 'god' && gameId === requestedGame)
-      downloadGameFile(blob, `夜幕之下-${requestedGame}-主持人诊断.jsonl`);
+    if (response.ok) parts.push(await response.blob());
+    else if (response.status !== 404) throw Error('Agent 日志读取失败');
   } catch {
-    toast('本局日志暂时不可下载，请稍后重试。');
+    toast('已保留对局诊断，Agent 请求日志暂时不可读取。');
   }
+  const currentGame = game.phase === 'lobby' ? lastGameLogs?.god.gameId : gameId;
+  if (spectatorPrefs.perspective === 'god' && currentGame === requestedGame)
+    downloadGameFile(
+      new Blob(parts, { type: 'application/x-ndjson' }),
+      `夜幕之下-${requestedGame}-主持人诊断.jsonl`,
+    );
 });
 $('musicBtn').addEventListener('click', toggleMusic);
 $('musicVolume').addEventListener('input', () => {

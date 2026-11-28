@@ -4,7 +4,7 @@
   else root.NightfallAudio = api;
 })(globalThis, function () {
   'use strict';
-  const names = [
+  const bellNames = [
     'shuffle',
     'deal',
     'flip',
@@ -20,7 +20,29 @@
     'good-win',
     'wolf-win',
   ];
-  const source = (name) => 'assets/sfx/' + name + '-bell-v1.wav';
+  const shortCues = {
+    shuffle: 'shuffle-paper',
+    deal: 'deal-paper',
+    'deal-alt': 'deal-paper-alt',
+    flip: 'flip-paper',
+    'flip-last': 'flip-paper-last',
+    dawn: 'dawn',
+    'vote-reveal': 'vote-tap',
+    pk: 'pk-duel',
+    exile: 'exile-seal',
+    'no-exile': 'no-exile',
+    'last-words': 'last-words',
+    'no-winner': 'no-winner',
+  };
+  const names = [...new Set([...bellNames, ...Object.keys(shortCues)])];
+  const source = (name) =>
+    'assets/sfx/' +
+    (Object.hasOwn(shortCues, name) ? shortCues[name] + '-short-v1' : name + '-bell-v1') +
+    '.wav';
+  const legacySources = bellNames.flatMap((name) => [
+    'assets/sfx/' + name + '.wav',
+    'assets/sfx/' + name + '-bell-v1.wav',
+  ]);
   const musicTracks = {
     manor: 'assets/music/manor-nocturne.ogg',
     snow: 'assets/music/snow-arrival.ogg',
@@ -55,24 +77,37 @@
       unlocked = false,
       paused = false,
       timer = null;
-    const active = new Set(),
+    const active = new Map(),
+      preloaded = new Map(),
+      attempts = new WeakMap(),
       seen = new Set();
     const sync = () => {
-      for (const a of active) a.volume = volume * (isSpeaking() ? 0.28 : 1);
+      if (!active.size) return;
+      const gain = volume * (isSpeaking() ? 0.28 : 1);
+      for (const a of active.keys()) a.volume = gain;
     };
     const finish = (a) => {
       active.delete(a);
+      attempts.delete(a);
       a.onended = a.onerror = null;
       if (!active.size) {
         clearInterval(timer);
         timer = null;
       }
     };
+    const playAudio = (a) => {
+      const attempt = {};
+      attempts.set(a, attempt);
+      a.play()?.catch(() => {
+        if (attempts.get(a) === attempt) finish(a);
+      });
+    };
     const stop = () => {
-      for (const a of [...active]) {
+      for (const [a, name] of active) {
         try {
           a.pause();
-          a.src = '';
+          if (preloaded.get(name) === a) a.currentTime = 0;
+          else a.src = '';
         } catch {}
         finish(a);
       }
@@ -91,6 +126,18 @@
       unlock() {
         unlocked = true;
       },
+      preload(cues) {
+        if (!enabled || !AudioImpl) return;
+        for (const name of cues) {
+          if (!names.includes(name) || preloaded.has(name)) continue;
+          try {
+            const audio = new AudioImpl();
+            audio.preload = 'auto';
+            audio.src = source(name);
+            preloaded.set(name, audio);
+          } catch {}
+        }
+      },
       play(name, id) {
         if (
           !enabled ||
@@ -104,11 +151,17 @@
         if (id) seen.add(id);
         let a;
         try {
-          a = new AudioImpl(source(name));
-          active.add(a);
-          a.onended = a.onerror = () => finish(a);
+          a = preloaded.get(name);
+          if (!a || active.has(a)) a = new AudioImpl(source(name));
+          else a.currentTime = 0;
+          active.set(a, name);
+          a.onended = () => finish(a);
+          a.onerror = () => {
+            if (preloaded.get(name) === a) preloaded.delete(name);
+            finish(a);
+          };
           sync();
-          a.play()?.catch(() => finish(a));
+          playAudio(a);
           if (active.size && !timer) timer = setInterval(sync, 120);
           return true;
         } catch {
@@ -118,10 +171,12 @@
       },
       pause(value) {
         paused = !!value;
-        for (const a of active)
+        for (const a of active.keys())
           try {
-            if (paused) a.pause();
-            else a.play()?.catch(() => finish(a));
+            if (paused) {
+              attempts.delete(a);
+              a.pause();
+            } else playAudio(a);
           } catch {
             finish(a);
           }
@@ -313,5 +368,5 @@
       sync,
     };
   }
-  return { names, source, create, createMusic, musicTracks, storyMusic };
+  return { names, source, legacySources, create, createMusic, musicTracks, storyMusic };
 });

@@ -24,6 +24,99 @@ const {
   settle,
 } = require('./test-support/app-harness.cjs');
 
+test('夜间请求与开眼旁白重叠，女巫用最终刀口并独立于预言家的停止和重试', async (t) => {
+  const h = wolfHarness(t, { extraSpeeches: 0 });
+  const { context, read, groups, wolves } = h;
+  const cues = new Map();
+  const requests = [];
+  let running;
+  t.after(async () => {
+    for (const release of cues.values()) release();
+    await running;
+  });
+  context.holdNightCue = (id) =>
+    new Promise((resolve) => {
+      cues.set(id, resolve);
+    });
+  read(`
+    turnDelay = 0;
+    game.random = () => 0.1;
+    flushCommentary = async () => {
+      const cue = commentaryQueue.find((event) => event.kind === 'night-cue');
+      commentaryQueue.length = 0;
+      if (cue) await holdNightCue(cue.actors[0]);
+    };
+    for (const id of [4, 5, 7])
+      Object.assign(profiles[id], { control: 'api', endpoint: 'https://example.test/v1', model: 'night-test' });
+  `);
+  const batchFetch = context.fetch;
+  context.fetch = (url, options) => {
+    if (url !== '/api/chat') return batchFetch(url, options);
+    return new Promise((resolve, reject) => {
+      const { signal } = options;
+      const abort = () => reject(Object.assign(Error('cancelled'), { name: 'AbortError' }));
+      signal.addEventListener('abort', abort, { once: true });
+      const body = JSON.parse(options.body);
+      requests.push({
+        seat: body.action.seat,
+        input: JSON.parse(body.messages[1].content).context,
+        signal,
+        finish(action) {
+          signal.removeEventListener('abort', abort);
+          resolve({
+            ok: true,
+            status: 200,
+            json: async () => ({ choices: [{ message: { content: JSON.stringify(action) } }] }),
+          });
+        },
+      });
+    });
+  };
+  running = read('runNight(epoch)');
+  await until(() => cues.has(7) && requests.length === 1);
+  assert.equal(requests[0].seat, 8);
+  assert.equal(read('agentPending'), null);
+  requests[0].finish({ target: null });
+  cues.get(7)();
+
+  await until(() => cues.has(0) && groups.length === 1);
+  assert.equal(read('voteBatchStatus()'), null);
+  for (const id of wolves) groups[0].result(id + 1, id % 2 ? 10 : 9);
+  assert.equal(requests.length, 1);
+  cues.get(0)();
+  await until(() => groups.length === 2);
+  assert.equal(requests.length, 1);
+  for (const id of wolves) groups[1].result(id + 1, id % 2 ? 10 : 9);
+
+  await until(() => cues.has(4) && requests.length === 3);
+  const [, witch, seer] = requests;
+  assert.equal(witch.seat, 6);
+  assert.equal(witch.input.tonightVictim, 9);
+  assert.equal(witch.input.nightRules.canSave, true);
+  assert.equal(seer.seat, 5);
+  assert.equal('tonightVictim' in seer.input, false);
+  assert.equal(cues.has(5), false);
+  cues.get(4)();
+  await until(() => read('agentPending?.id') === 4);
+  read('stopAgentWait()');
+  assert.equal(seer.signal.aborted, true);
+  assert.equal(witch.signal.aborted, false);
+  witch.finish({ save: true, poison: null });
+  await until(() => read('apiWaiting?.id') === 4);
+  assert.equal(read('game.potions.save'), true);
+  read('retryAPI()');
+  await until(() => requests.length === 4);
+  assert.equal(requests[3].seat, 5);
+  requests[3].finish({ target: null });
+  await until(() => cues.has(5));
+  cues.get(5)();
+  await running;
+  assert.equal(requests.filter((request) => request.seat === 6).length, 1);
+  assert.equal(read('game.potions.save'), false);
+  assert.equal(read('game.players[8].alive'), true);
+  assert.equal(read('preparedNightActions.size'), 0);
+});
+
 test('女巫行动提示区分解药合法性与毒药目标限制', () => {
   const { context } = setup(new Map(), false);
   vm.runInContext('size=6;game=new Nightfall.Game(6).start();game.players[3].role="女巫"', context);
@@ -511,6 +604,110 @@ test('模拟席位在轮到时计算，写入前文后才提前请求紧邻API�
   assert.deepEqual(
     playbacks.map((p) => p.id),
     [0, 1, 2, 3],
+  );
+});
+
+test('5 号串位自动重生成一次，前稿不播出也不传给后置位', async (t) => {
+  const h = speechPipeline(t, { size: 12, actors: [4, 5] });
+  const { read, chat, events, playbacks } = h;
+  const running = h.start();
+  await until(() => chat.length === 1);
+  assert.match(chat[0].body.messages[0].content, /进行白天发言。你的座号是 5 号/);
+  chat[0].speech('我6号，先把大家问的接住。');
+  await until(() => chat.length === 2);
+  assert.equal(read('game.speechHistory.length'), 0);
+  assert.equal(playbacks.length, 0);
+  assert.notEqual(chat[0].body.requestId, chat[1].body.requestId);
+  assert.equal(chat[0].body.messages[1].content, chat[1].body.messages[1].content);
+  assert.match(chat[1].body.messages[0].content, /报错了自己的座号。你是 5 号/);
+  const { safeEntry } = require('./agent-log.cjs');
+  const logged = safeEntry({ ...events[0], event: 'validation_failed' });
+  assert.equal(logged.validation.rule, 'SPEECH_SEAT_MISMATCH');
+
+  const accepted = '6 号刚才说“我6号”，我想核对的是他的投票。';
+  chat[1].speech(accepted);
+  await until(() => chat.length === 3 && playbacks.length === 1);
+  assert.equal(playbacks[0].text, accepted);
+  const next = JSON.parse(chat[2].body.messages[1].content).context;
+  assert.deepEqual(
+    next.speeches.map(({ text }) => text),
+    [accepted],
+  );
+  chat[2].speech('我是6号。');
+  playbacks[0].finish();
+  await until(() => playbacks.length === 2);
+  playbacks[1].finish();
+  await running;
+  assert.equal(chat.length, 3);
+});
+
+test('PK 连续两次串位暂停当前席位，手动重试后继续', async (t) => {
+  const h = speechPipeline(t, { size: 12, actors: [3, 11], api: [3], pk: true });
+  const { read, chat, events, playbacks } = h;
+  const running = h.start();
+  await until(() => chat.length === 1);
+  assert.match(chat[0].body.messages[0].content, /进行 PK 发言。你的座号是 4 号/);
+  chat[0].speech('我是１２号。');
+  await until(() => chat.length === 2);
+  chat[1].speech('我才是十二号。');
+  await until(() => read('apiWaiting?.code') === 'INVALID_AGENT_RESPONSE');
+  assert.equal(chat.length, 2);
+  assert.equal(playbacks.length, 0);
+  assert.equal(read('game.speechHistory.length'), 0);
+  assert.deepEqual(
+    events.map(({ requestId }) => requestId),
+    chat.map(({ body }) => body.requestId),
+  );
+
+  read('retryAPI()');
+  await until(() => chat.length === 3);
+  chat[2].speech('4号这两天确实一直关注9号。');
+  await until(() => playbacks.length === 1);
+  playbacks[0].finish();
+  await until(() => playbacks.length === 2);
+  playbacks[1].finish();
+  await running;
+});
+
+test('遗言与次日发言均收到官方票型，且仅守卫能查守护记录', () => {
+  const { context } = setup();
+  const read = (code) => vm.runInContext(code, context);
+  read(`
+    reset(12);game.start();
+    const secondGameRoles=["狼人","平民","预言家","女巫","平民","守卫","平民","猎人","平民","狼人","狼人","狼人"];
+    game.players.forEach((p,i)=>p.role=secondGameRoles[i]);
+    const guardSeat=game.players.find(p=>p.role==="守卫").id;
+    game.round=3;
+    game.resolveNight({[guardSeat]:{target:1}},null);
+    for(const id of [0,2,3,5,9,11])game.players[id].alive=false;
+    game.openVoting();
+    game.resolveVotes({1:4,4:10,6:4,7:4,8:4,10:4});
+  `);
+  const lastWords = JSON.parse(read('JSON.stringify(buildAgentContext(4,"speech"))'));
+  assert.equal(lastWords.lastWords, true);
+  assert.deepEqual(
+    lastWords.voteHistory[0].ballots.map(({ seat, target }) => [seat, target]),
+    [
+      [2, 5],
+      [5, 11],
+      [7, 5],
+      [8, 5],
+      [9, 5],
+      [11, 5],
+    ],
+  );
+  read('game.addLastWord(4,"其他人都投11号。");game.finishLastWords();game.resolveNight({},null)');
+  const next = JSON.parse(read('JSON.stringify(buildAgentContext(7,"speech"))'));
+  assert.deepEqual(next.voteHistory, lastWords.voteHistory);
+  assert.equal(next.speeches.at(-1).text, '其他人都投11号。');
+  assert.equal(Object.hasOwn(next, 'guardHistory'), false);
+  const guard = JSON.parse(read('JSON.stringify(buildAgentContext(guardSeat,"speech"))'));
+  assert.equal(guard.guardHistory[0].target, 2);
+  assert.match(
+    read(
+      'agentMessages(guardSeat,profiles[guardSeat],"speech",buildAgentContext(guardSeat,"speech"))[0].content',
+    ),
+    /以 context\.guardHistory 为准/,
   );
 });
 

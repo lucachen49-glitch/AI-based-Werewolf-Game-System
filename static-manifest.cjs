@@ -21,7 +21,7 @@ const allowed = new Set([
   'soundfx.js',
   'assets/music/manor-nocturne.ogg',
   'assets/sfx/wolf-howl-v3.wav',
-  ...require('./soundfx.js').names.map((n) => 'assets/sfx/' + n + '.wav'),
+  ...require('./soundfx.js').legacySources,
   ...[
     'manor-room',
     'manor-table',

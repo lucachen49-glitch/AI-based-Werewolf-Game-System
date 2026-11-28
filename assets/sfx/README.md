@@ -1,6 +1,8 @@
 # 本地音效与授权
 
-当前游戏使用 `*-bell-v1.wav`，共 14 个单次短铃音，由 `scripts/generate-effects.py` 合成，每个 0.4 秒、44,100 Hz、单声道、16-bit PCM WAV。不同事件使用不同音高；重新制作可运行 `python scripts/generate-effects.py`。下方原素材和授权信息作为历史记录保留。
+游戏使用 `*-short-v1.wav` 和 `*-bell-v1.wav`，统一为本地 44,100 Hz、单声道、16-bit PCM WAV。洗牌、交替落桌和翻牌是原创纸牌拟音。天亮、落票、PK、放逐、无人放逐、遗言和无胜方使用短提示音。入夜、夜间角色行动、开票、猎人实际带走玩家和两种阵营胜利沿用原 0.4 秒铃音。普通视角隐藏私有角色音效。
+
+运行 `python scripts/generate-effects.py --deal-comparisons` 可重新生成素材和两段本地开局对照试听。试听先播放原铃音，随后播放新版拟音。制作脚本和未发布试听文件留在本地。
 
 ## 历史音效
 

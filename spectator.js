@@ -17,6 +17,8 @@ let observerEvents = [],
   bubbleVersion = 0,
   commentaryVersion = 0;
 let presentationDelayScale = 1;
+const dealFlightDuration = 700,
+  dealSeatInterval = 110;
 let dealState = null,
   sceneMotion = null,
   motionVersion = 0;
@@ -141,6 +143,8 @@ const effects = globalThis.NightfallAudio?.create({
 try {
   effects?.configure(JSON.parse(localStorage.getItem('nightfall-effects-v1') || '{}'));
 } catch {}
+const dealCues = ['shuffle', 'deal', 'deal-alt', 'flip', 'flip-last'];
+effects?.preload(dealCues);
 const music = globalThis.NightfallAudio?.createMusic({
   isSpeaking: () => !!narration && !narration.paused && !narration.loading,
   save: (p) => {
@@ -160,9 +164,11 @@ const sceneTitles = {
   voting: ['⚖', '公开投票'],
   pk: ['⚔', '平票 · 最后陈述'],
   exile: ['♜', '放逐结算'],
+  'no-exile': ['⚖', '无人被放逐'],
   hunter: ['⌖', '猎人抉择'],
   'hunter-result': ['⌖', '枪声落定'],
   winner: ['♛', '阵营胜利'],
+  'no-winner': ['◇', '对局结束 · 无胜方'],
   guard: ['♜', '守卫 · 守护'],
   wolf: ['☾', '狼人 · 袭击'],
   seer: ['◉', '预言家 · 查验'],
@@ -217,6 +223,8 @@ function renderSceneMotion() {
   node.classList.remove('hidden');
   node.setAttribute('data-effect', sceneMotion.kind);
   if (sceneMotion.kind === 'deal') {
+    node.style.setProperty?.('--deal-elapsed', dealState.elapsed + 'ms');
+    node.style.setProperty?.('--deal-flight-duration', dealFlightDuration + 'ms');
     // eslint-disable-next-line no-unsanitized/property -- Dynamic speech is escaped and the remaining markup values are game enums or numeric state.
     node.innerHTML =
       '<div class="deal-label">命运洗牌中 <small>身份随机分配 · 外观与身份无关</small></div>' +
@@ -229,7 +237,7 @@ function renderSceneMotion() {
             '%;--card-y:' +
             (at.y + 20) +
             '%;--delay:' +
-            i * 110 +
+            i * dealSeatInterval +
             'ms;--tilt:' +
             (i % 2 ? 8 : -8) +
             'deg"><i>✦</i><b>' +
@@ -307,19 +315,26 @@ function renderSceneMotion() {
   }
 }
 async function animateDeal(token) {
+  effects?.preload(dealCues);
   const version = ++motionVersion;
-  dealState = { dealt: 0, revealed: 0, stage: 'flight' };
+  dealState = { dealt: 0, elapsed: 0, stage: 'flight' };
   sceneMotion = { kind: 'deal' };
   renderAll();
   renderSceneMotion();
   effects?.play('shuffle', epoch + ':shuffle');
   const valid = () => version === motionVersion;
-  const ok = await presentationWait(size === 6 ? 1600 : 2200, token, valid, false, (progress) => {
-    if (valid() && dealState) {
-      const count = Math.min(size, Math.floor(progress * size));
-      if (count > dealState.dealt) effects?.play('deal', epoch + ':deal:' + count);
-      dealState.dealt = count;
-    }
+  const duration = size === 6 ? 1600 : 2200;
+  const node = $('sceneEffect');
+  const ok = await presentationWait(duration, token, valid, false, (progress) => {
+    if (token !== epoch || !valid()) return;
+    const elapsed = progress * duration;
+    dealState.elapsed = elapsed;
+    node.style.setProperty?.('--deal-elapsed', elapsed + 'ms');
+    const count = Math.min(size, Math.floor((elapsed - dealFlightDuration) / dealSeatInterval) + 1);
+    if (count <= dealState.dealt) return;
+    dealState.dealt = count;
+    // A late frame may cover more than one landing. Only play the latest landing.
+    if (!document.hidden) effects?.play(count % 2 ? 'deal' : 'deal-alt', token + ':deal:' + count);
   });
   if (token !== epoch) return false;
   dealState = null;
@@ -343,7 +358,8 @@ async function revealDeal(token) {
         ? $('sceneEffect').querySelector('[data-reveal="' + i + '"]')
         : null;
     card?.classList.add('flipped');
-    effects?.play('flip', epoch + ':flip:' + i);
+    if (!document.hidden)
+      effects?.play(i + 1 === size ? 'flip-last' : 'flip', token + ':flip:' + i);
   }
   if (!(await presentationWait(850, token, () => version === motionVersion))) return false;
   dealState = null;
@@ -361,15 +377,19 @@ function animateEvent(event, token) {
   renderSceneMotion();
   const cue = {
     night: 'night',
+    dawn: 'dawn',
     wolf: 'wolf',
     guard: 'guard',
     seer: 'seer',
     save: 'save',
     poison: 'poison',
     voting: 'vote',
+    pk: 'pk',
     exile: 'exile',
+    'no-exile': 'no-exile',
     'hunter-result': 'hunter',
     winner: game.winner === '狼人' ? 'wolf-win' : 'good-win',
+    'no-winner': 'no-winner',
   }[event.kind];
   if (cue && !(event.kind === 'hunter-result' && !/猎人带走/.test(event.publicText || '')))
     effects?.play(cue, event.id || epoch + ':' + event.round + ':' + event.kind);
@@ -748,7 +768,7 @@ async function presentationWait(
   onProgress?.(0);
   while (remaining > 0 && token === epoch && valid()) {
     const waiting = paused && !ignorePause,
-      chunk = waiting ? 100 : Math.min(remaining, 100),
+      chunk = waiting ? 100 : Math.min(remaining, onProgress ? 16 : 100),
       start = performance.now();
     await new Promise((resolve) => {
       let timer;
@@ -761,7 +781,8 @@ async function presentationWait(
       timer = setTimeout(wake, chunk);
     });
     if (!waiting && (!paused || ignorePause)) {
-      remaining -= Math.min(chunk, Math.max(0, performance.now() - start));
+      const elapsed = Math.max(0, performance.now() - start);
+      remaining = Math.max(0, remaining - (onProgress ? elapsed : Math.min(chunk, elapsed)));
       onProgress?.(1 - remaining / total);
     }
   }
@@ -905,8 +926,15 @@ function setPerspective(value) {
   renderAll();
 }
 function renderSpectator() {
-  if ($('downloadGameLogBtn'))
+  if ($('downloadGameLogBtn')) {
     $('downloadGameLogBtn').hidden = spectatorPrefs.perspective !== 'god';
+    const lobby = game.phase === 'lobby';
+    $('downloadGameLogBtn').disabled = $('downloadPublicLogBtn').disabled = lobby && !lastGameLogs;
+    $('downloadPublicLogBtn').textContent =
+      lobby && lastGameLogs ? '下载上一局公开日志' : '下载公开对局日志';
+    $('downloadGameLogBtn').textContent =
+      lobby && lastGameLogs ? '下载上一局完整诊断（含隐藏身份）' : '下载完整诊断（含隐藏身份）';
+  }
   $('perspectiveInput').value = spectatorPrefs.perspective;
   $('narratorBtn').textContent = '♫ 旁白：' + (spectatorPrefs.narratorEnabled ? '开' : '关');
   $('narratorBtn').setAttribute('aria-pressed', String(spectatorPrefs.narratorEnabled));
@@ -1000,13 +1028,14 @@ function jumpToLatest(tab = 'speeches') {
 }
 function spectatorExport(perspective = spectatorPrefs.perspective) {
   return {
+    gameId,
     perspective,
     mode: BOARDS[size].title,
     round: game.round,
     phase: game.phase === 'hunter' && perspective === 'public' ? 'settlement' : game.phase,
     winner: game.winner,
     log: game.logs.filter((l) => !l.private || perspective === 'god').map((l) => l.text),
-    speeches: transcript.map((t) => ({ ...t, name: name(t.id) })),
+    speeches: transcript.map((t) => ({ ...t })),
     commentary: observerEvents
       .filter((e) => perspective === 'god' || !e.private)
       .map((e) => ({
