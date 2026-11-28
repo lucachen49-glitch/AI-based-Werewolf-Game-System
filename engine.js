@@ -58,6 +58,7 @@
       this.knowledge = {};
       this.potions = { save: true, poison: true };
       this.potionHistory = [];
+      this.wolfAttackHistory = [];
       this.lastGuard = null;
       this.guardHistory = [];
       this.pendingHunter = null;
@@ -93,8 +94,9 @@
       this.event('第 1 夜开始。天黑请闭眼。');
       return this;
     }
-    event(text, privateEvent = false, kind) {
+    event(text, privateEvent = false, kind, details = {}) {
       this.logs.push({
+        ...details,
         text,
         round: this.round,
         phase: this.phase,
@@ -261,6 +263,7 @@
     resolveNight(choices = {}, fixedVictim, { deferSettlement = false } = {}) {
       const plan = this.nightPlan(choices, fixedVictim),
         { victim, saved, guardTarget, poisoned, seerCheck } = plan;
+      this.wolfAttackHistory.push({ round: this.round, target: victim });
       this.lastGuard = guardTarget;
       if (plan.guardId !== null) {
         this.guardHistory.push({
@@ -500,7 +503,12 @@
         p.alive = false;
         p.cause = 'hunter';
         if (this.lastWordsQueue.includes(this.pendingHunter)) this.lastWordsQueue.push(victim);
-        this.event(`猎人带走了 ${p.id + 1} 号玩家。`);
+        this.event(
+          `${this.pendingHunter + 1} 号猎人发动技能，带走 ${p.id + 1} 号玩家。`,
+          false,
+          'hunter-result',
+          { shooter: this.pendingHunter, target: victim },
+        );
       } else this.event('猎人放弃开枪。', true);
       this.pendingHunter = null;
       const destination = this.afterHunter;
@@ -563,6 +571,14 @@
                 .filter((item) => item.role === '狼人' && item.id !== id)
                 .map((item) => item.id + 1)
             : undefined,
+        ...(player.role === '狼人'
+          ? {
+              wolfAttackHistory: this.wolfAttackHistory.map(({ round, target }) => ({
+                round,
+                target: target === null ? null : target + 1,
+              })),
+            }
+          : {}),
         checks: Object.fromEntries(
           Object.entries(player.role === '预言家' ? this.knowledge[id] || {} : {}).map(
             ([seat, result]) => [Number(seat) + 1, result],
@@ -604,6 +620,11 @@
           round: event.round,
           phase: event.phase,
           text: event.text,
+          ...(event.kind === 'hunter-result' &&
+          Number.isInteger(event.shooter) &&
+          Number.isInteger(event.target)
+            ? { kind: event.kind, shooter: event.shooter + 1, target: event.target + 1 }
+            : {}),
         })),
       };
     }

@@ -391,9 +391,7 @@ test('发言请求通过 Responses 结构化输出约束 speech 字段', () => {
   });
   assert.equal(body.reasoning.effort, 'high');
   assert.equal(body.max_output_tokens, 25000);
-  for (const task of [undefined, 'hunter']) {
-    assert.equal(Agent.responsesBody({ ...options, actionTask: task }).text, undefined);
-  }
+  assert.equal(Agent.responsesBody(options).text, undefined);
   assert.equal(
     Agent.responsesBody({
       ...options,
@@ -523,5 +521,34 @@ test('结构化输出参数拒绝显示专门原因并过滤原始错误', () =>
     assert.equal(failure.code, 'STRUCTURED_OUTPUT_UNSUPPORTED');
     assert.match(failure.message, /text.format.*json_schema/);
     assert.doesNotMatch(failure.message, /private-key/);
+  }
+});
+
+test('猎人 Responses Schema 要求明确目标，允许合法存活座号或放弃', () => {
+  for (const targets of [[1, 3, 9, 1], [], undefined]) {
+    const body = Agent.responsesBody({
+      model: 'hunter-model',
+      messages: [{ role: 'user', content: 'hunter' }],
+      actionTask: 'hunter',
+      allowedTargets: targets,
+    });
+    assert.deepEqual(body.text, {
+      format: {
+        type: 'json_schema',
+        name: 'werewolf_hunter',
+        strict: true,
+        schema: {
+          type: 'object',
+          properties: {
+            target: {
+              type: ['integer', 'null'],
+              ...(targets ? { enum: [...new Set(targets), null] } : {}),
+            },
+          },
+          required: ['target'],
+          additionalProperties: false,
+        },
+      },
+    });
   }
 });

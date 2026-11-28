@@ -126,6 +126,8 @@ test('夜间展示计划无副作用，固定狼刀不再次随机且与结算�
   const result = g.resolveNight(choices, victim);
   assert.equal(rolls, 1);
   for (const key of Object.keys(plan)) assert.deepEqual(result[key], plan[key]);
+  assert.deepEqual(g.wolfAttackHistory, [{ round: 1, target: victim }]);
+  assert.deepEqual(g.context(0).wolfAttackHistory, [{ round: 1, target: victim + 1 }]);
   assert.equal(result.saved, true);
   assert.equal(result.poisoned, null);
   assert.deepEqual(result.deaths, [6]);
@@ -645,4 +647,93 @@ test('单人夜死后顺时针跳过死者，重复查验和格式错误的座�
   }
   g.resolveNight({}, 3);
   assert.deepEqual(g.speechOrder, [4, 0, 1, 2]);
+});
+
+test('狼人获得完整最终狼刀历史，记录空刀及被救目标并隔离私有信息', () => {
+  for (const size of [6, 12]) {
+    const g = fixed(size);
+    const witch = size === 6 ? 3 : 5;
+    const targets = [size - 2, null, size - 1];
+    const expected = [];
+    assert.deepEqual(g.context(0).wolfAttackHistory, []);
+    for (const target of targets) {
+      const choices = { [witch]: { save: g.round === 1, poison: null } };
+      g.nightPlan(choices, target);
+      g.nightPlan(choices, target);
+      assert.deepEqual(g.context(0).wolfAttackHistory, expected);
+      g.resolveNight(choices, target);
+      expected.push({ round: g.round, target: target === null ? null : target + 1 });
+      for (const wolf of g.players.filter((p) => p.role === '狼人'))
+        assert.deepEqual(g.context(wolf.id).wolfAttackHistory, expected);
+      assert.throws(() => g.resolveNight(choices, target));
+      assert.deepEqual(g.context(0).wolfAttackHistory, expected);
+      if (g.round < 3) {
+        g.openVoting();
+        g.resolveVotes();
+      }
+    }
+    const view = g.context(0).wolfAttackHistory;
+    view[0].target = 1;
+    view.push({ round: 99, target: null });
+    assert.deepEqual(g.context(0).wolfAttackHistory, expected);
+    for (const player of g.players.filter((p) => p.role !== '狼人'))
+      assert.equal(Object.hasOwn(g.context(player.id), 'wolfAttackHistory'), false);
+    g.openVoting();
+    g.resolveVotes({ [witch]: 0 });
+    assert.equal(g.phase, 'lastWords');
+    assert.deepEqual(g.context(0).wolfAttackHistory, expected);
+    g.reset().start();
+    assert.deepEqual(g.wolfAttackHistory, []);
+    const wolf = g.players.find((p) => p.role === '狼人');
+    assert.deepEqual(g.context(wolf.id).wolfAttackHistory, []);
+  }
+});
+
+test('狼人记得被守住的刀口，私有历史独立于公开事件窗口', () => {
+  const g = fixed(12);
+  g.resolveNight({ 7: { target: 8 } }, 8);
+  assert.equal(g.players[8].alive, true);
+  assert.deepEqual(g.context(0).wolfAttackHistory, [{ round: 1, target: 9 }]);
+  for (let round = 2; round <= 20; round++) {
+    g.openVoting();
+    g.resolveVotes();
+    g.resolveNight({}, null);
+  }
+  const view = g.context(0);
+  assert.equal(view.publicEvents.length, 16);
+  assert.equal(view.wolfAttackHistory.length, 20);
+  assert.deepEqual(view.wolfAttackHistory[0], { round: 1, target: 9 });
+  assert.deepEqual(view.wolfAttackHistory.at(-1), { round: 20, target: null });
+});
+
+test('双死后公开猎人开枪者与目标，其他夜死身份及原因保持私有', () => {
+  const views = [];
+  for (const shooter of [6, 8]) {
+    const g = fixed(12);
+    if (shooter === 8)
+      [g.players[6].role, g.players[8].role] = [g.players[8].role, g.players[6].role];
+    const poisoned = shooter === 6 ? 8 : 6;
+    g.resolveNight({ 5: { poison: poisoned } }, shooter);
+    g.shoot(0);
+    const log = g.logs.find((event) => event.kind === 'hunter-result');
+    assert.deepEqual({ shooter: log.shooter, target: log.target }, { shooter, target: 0 });
+    assert.match(log.text, new RegExp(shooter + 1 + ' 号猎人发动技能，带走 1 号玩家'));
+    const view = g.context(9);
+    const result = view.publicEvents.find((event) => event.kind === 'hunter-result');
+    assert.deepEqual(result, {
+      round: 1,
+      phase: 'hunter',
+      text: log.text,
+      kind: 'hunter-result',
+      shooter: shooter + 1,
+      target: 1,
+    });
+    assert.doesNotMatch(JSON.stringify(view), /poison|cause|被毒|被狼刀/);
+    assert.equal(
+      view.players.every((player) => !Object.hasOwn(player, 'role')),
+      true,
+    );
+    views.push(view.publicEvents);
+  }
+  assert.notDeepEqual(views[0], views[1]);
 });

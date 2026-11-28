@@ -233,7 +233,7 @@
     } else if (log.kind === 'exile') {
       kind = 'exile';
       detail = ' 先结算出局技能，再判胜负。对局继续时，放逐遗言结束后进入下一夜。';
-    } else if (/猎人(?:带走|放弃)/.test(text)) {
+    } else if (log.kind === 'hunter-result' || /猎人(?:带走|放弃)/.test(text)) {
       kind = 'hunter-result';
       detail = ' 猎人技能已结算，接下来继续检查胜负。';
     } else if (/猎人.*(?:技能|开枪)/.test(text)) {
@@ -251,6 +251,11 @@
       round: log.round,
       phase: log.phase,
       ...(log.private ? { private: true } : {}),
+      ...(log.kind === 'hunter-result' &&
+      Number.isInteger(log.shooter) &&
+      Number.isInteger(log.target)
+        ? { shooter: log.shooter, actors: [log.shooter], target: log.target }
+        : {}),
       publicText: log.private ? '' : text + detail,
       godText: text + detail + (night && !night.narrated ? ' ' + nightSummary(night) : ''),
       ...(night ? { result: night } : {}),

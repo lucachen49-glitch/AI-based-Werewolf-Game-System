@@ -426,7 +426,8 @@ async function apiCall(
                 seat: attempt.id + 1,
                 round: attempt.round,
                 ...(role ? { role } : {}),
-                ...(['vote', 'night'].includes(attempt.task) && Array.isArray(allowedTargets)
+                ...(['vote', 'night', 'hunter'].includes(attempt.task) &&
+                Array.isArray(allowedTargets)
                   ? { allowedTargets }
                   : {}),
                 ...(attempt.task === 'night' && nightOptions ? { nightOptions } : {}),
@@ -784,6 +785,10 @@ function agentMessages(id, profile, task, context, correction = '') {
     task === 'speech' || task === 'vote'
       ? '核对公开票型时以 context.voteHistory 为准。round 是对局轮次，stage 区分 initial 首投与 pk 复投。ballots 中 seat 是投票座号，target 是投向的座号。eligible 为 false 表示无投票资格，为 true 且 target 是 null 表示弃票。result 为 pk 表示进入复投，候选人见 pkCandidates；为 exile 表示放逐，座号见 eliminated；为 no-exile 表示无人放逐。玩家发言和遗言中的复述可能有误。'
       : '';
+  const wolfHistory =
+    role === '狼人'
+      ? '回忆已确认的狼刀时以 context.wolfAttackHistory 为准。round 是夜次，target 是最终集体狼刀目标的座号，null 表示空刀。这是你的私有信息，由你决定公开多少。'
+      : '';
   const schema =
     task === 'speech'
       ? '现在轮到你' +
@@ -812,11 +817,13 @@ function agentMessages(id, profile, task, context, correction = '') {
               ? '只返回 {"target":目标座位号或null}。只能查验其他存活玩家，也可放弃查验。'
               : task === 'night'
                 ? '只返回 {"target":目标座位号或null}，并遵守本角色技能限制。'
-                : '只返回 {"target":目标座位号或null}，null表示弃权。';
+                : task === 'hunter'
+                  ? '开枪只返回 {"target":目标座位号}，目标必须来自 context.allowedTargets。放弃开枪只返回 {"target":null}。必须明确提供 target 字段。'
+                  : '只返回 {"target":目标座位号或null}，null表示弃权。';
   return [
     {
       role: 'system',
-      content: `你是狼人杀玩家。你的人格：${profile.personality}。本局规则：${Nightfall.RULES}。凡需要选择座位目标的行动，目标只能从 context.allowedTargets 选择，或使用 null 放弃行动。遵守规则，不虚构私有信息。狼人阵营需隐藏身份，好人需推理找狼。游戏采用屠边规则：狼人全部出局好人胜，神职或平民任一阵营全部出局狼人胜，双条件同时满足时好人胜。数字目标使用1开始的座位号。${schema}。 ${voteRecord}${correction}输出必须是一个合法的 JSON 对象，不要附加解释、分析、代码块或多个候选。字符串中的双引号、反斜杠和换行必须使用 JSON 转义。只在最终答案中输出本次行动。`,
+      content: `你是狼人杀玩家。你的人格：${profile.personality}。本局规则：${Nightfall.RULES}。凡需要选择座位目标的行动，目标只能从 context.allowedTargets 选择，或使用 null 放弃行动。遵守规则，不虚构私有信息。狼人阵营需隐藏身份，好人需推理找狼。游戏采用屠边规则：狼人全部出局好人胜，神职或平民任一阵营全部出局狼人胜，双条件同时满足时好人胜。数字目标使用1开始的座位号。${schema}。 ${voteRecord}${wolfHistory}${correction}输出必须是一个合法的 JSON 对象，不要附加解释、分析、代码块或多个候选。字符串中的双引号、反斜杠和换行必须使用 JSON 转义。只在最终答案中输出本次行动。`,
     },
     { role: 'user', content: JSON.stringify({ task, context }) },
   ];
@@ -905,7 +912,6 @@ function validateAgentDecision(id, task, text, context, extra = {}) {
     if (result.poison !== null && !context.allowedTargets.includes(result.poison))
       throw invalid('女巫行动不符合当前规则', 'INVALID_ACTION', 'POISON_NOT_ALLOWED', 'poison');
   } else if (task !== 'speech') {
-    if (task === 'hunter' && result.target === undefined) result.target = null;
     if (result.target === undefined)
       throw invalid('行动目标格式错误', 'INVALID_ACTION', 'TARGET_REQUIRED', 'target');
     if (result.target !== null && !Number.isInteger(result.target))
@@ -1008,7 +1014,7 @@ async function requestAgentDecision(id, task, extra, turnEpoch, preparation = nu
       attempt = startAgentAttempt(id, task, preparation);
     }
     attempt.endedAt = Date.now();
-    if (task === 'vote' || task === 'night')
+    if (['vote', 'night', 'hunter'].includes(task))
       logAgentEvent(attempt, 'ACTION_VALIDATED', { validatedAction: action });
     if (task !== 'hunter' && !(task === 'night' && preparation)) setConnection(profile, 'ok');
     decisionConfigs.set(action, signature);

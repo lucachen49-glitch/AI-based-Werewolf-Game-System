@@ -87,7 +87,7 @@
           },
         },
       };
-    if (actionTask === 'vote') {
+    if (actionTask === 'vote' || actionTask === 'hunter') {
       const targetSchema = Array.isArray(allowedTargets)
         ? {
             type: ['integer', 'null'],
@@ -97,7 +97,7 @@
       body.text = {
         format: {
           type: 'json_schema',
-          name: 'werewolf_vote',
+          name: actionTask === 'hunter' ? 'werewolf_hunter' : 'werewolf_vote',
           strict: true,
           schema: {
             type: 'object',

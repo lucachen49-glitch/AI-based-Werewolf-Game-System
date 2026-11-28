@@ -752,15 +752,26 @@ test('非法自投、非PK目标和残缺JSON分别暂停，成功席位保留�
   await running;
 });
 
-test('猎人省略目标等同放弃，普通席位和观战记录均不包含私有结算', () => {
+test('猎人必须明确放弃，普通席位和观战记录均不包含私有结算', () => {
   const { context } = setup();
   const read = (code) => vm.runInContext(code, context);
   prepareAuto(context, 12);
   read(
     `game.start();game.players.forEach((p,i)=>p.role=Nightfall.ROLES[12][i]);game.resolveNight({},6);`,
   );
+  for (const reply of ['{}', '{"speech":"我要带走1号"}']) {
+    assert.throws(
+      () =>
+        read(
+          `validateAgentDecision(6,'hunter',${JSON.stringify(reply)},buildAgentContext(6,'hunter'))`,
+        ),
+      (error) => error.code === 'INVALID_ACTION' && error.validation.rule === 'TARGET_REQUIRED',
+    );
+  }
   assert.equal(
-    read(`validateAgentDecision(6,'hunter','{}',buildAgentContext(6,'hunter')).target`),
+    read(
+      `validateAgentDecision(6,'hunter','{"target":null}',buildAgentContext(6,'hunter')).target`,
+    ),
     null,
   );
   read("spectatorPrefs.perspective='public'");
@@ -777,4 +788,135 @@ test('猎人省略目标等同放弃，普通席位和观战记录均不包含�
     true,
   );
   assert.match(read(`observerEvents.map(e=>e.godText).join(' ')`), /放弃开枪/);
+});
+
+test('狼人实际请求携带被守住的最终刀口，所有行动上下文按角色隔离', async () => {
+  const { context } = setup(new Map(), false);
+  const read = (code) => vm.runInContext(code, context);
+  prepareAuto(context, 12);
+  read(
+    'game.start();game.players.forEach((p,i)=>p.role=Nightfall.ROLES[12][i]);game.round=4;game.resolveNight({7:{target:1},5:{poison:3}},1);',
+  );
+  read(
+    'Object.assign(profiles[0],{control:"api",endpoint:"https://example.test/v1",model:"wolf-test"});',
+  );
+  const requests = [];
+  context.fetch = async (url, options) => {
+    if (url !== '/api/chat') return { ok: true };
+    const body = JSON.parse(options.body);
+    requests.push(body);
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        choices: [
+          {
+            message: {
+              content:
+                body.action.task === 'speech'
+                  ? '{"speech":"我会结合票型判断。"}'
+                  : '{"target":null}',
+            },
+          },
+        ],
+      }),
+    };
+  };
+  for (const task of ['speech', 'vote', 'night']) {
+    const outcome = await read('requestAgentDecision(0,' + JSON.stringify(task) + ',{},epoch)');
+    assert.equal(outcome.error, undefined);
+    const request = requests.at(-1);
+    const input = JSON.parse(request.messages[1].content).context;
+    assert.deepEqual(input.wolfAttackHistory, [{ round: 4, target: 2 }]);
+    assert.match(request.messages[0].content, /以 context\.wolfAttackHistory 为准/);
+    assert.match(input.publicEvents.at(-1).text, /4 号玩家昨夜出局/);
+    for (const seat of [4, 5, 6, 7, 8, 9, 10, 11]) {
+      const other = JSON.parse(
+        read('JSON.stringify(buildAgentContext(' + seat + ',' + JSON.stringify(task) + '))'),
+      );
+      assert.equal(Object.hasOwn(other, 'wolfAttackHistory'), false);
+    }
+  }
+  assert.equal(read('game.wolfAttackHistory.length'), 1);
+});
+
+test('猎人错误响应暂停并保留技能，手动重试明确开枪或放弃后正确判胜', async (t) => {
+  const cases = [
+    ['{}', 'TARGET_REQUIRED', 1],
+    ['{"speech":"我要带走1号"}', 'TARGET_REQUIRED', null],
+    ['{"target":"1"}', 'TARGET_TYPE', 1],
+    ['{"target":false}', 'TARGET_TYPE', null],
+    ['{"target":0}', 'TARGET_OUT_OF_RANGE', 1],
+    ['{"target":13}', 'TARGET_OUT_OF_RANGE', null],
+    ['{"target":7}', 'TARGET_NOT_ALLOWED', 1],
+    ['{"target":2}', 'TARGET_NOT_ALLOWED', null],
+  ];
+  for (const [invalidReply, rule, target] of cases) {
+    await t.test(invalidReply, async (t) => {
+      const { context } = setup(new Map(), false);
+      const read = (code) => vm.runInContext(code, context);
+      prepareAuto(context, 12);
+      read(
+        'game.start();game.players.forEach((p,i)=>{p.role=Nightfall.ROLES[12][i];p.alive=[0,6,8].includes(i)});game.round=2;game.resolveNight({},6);',
+      );
+      read(
+        'Object.assign(profiles[6],{control:"api",endpoint:"https://example.test/v1",model:"hunter-test",connection:"ok"});',
+      );
+      const requests = [];
+      const events = [];
+      context.fetch = async (url, options) => {
+        const body = JSON.parse(options.body);
+        if (url === '/api/agent-events') {
+          events.push(body);
+          return { ok: true };
+        }
+        assert.equal(url, '/api/chat');
+        requests.push(body);
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            choices: [
+              {
+                message: {
+                  content: requests.length === 1 ? invalidReply : JSON.stringify({ target }),
+                },
+              },
+            ],
+          }),
+        };
+      };
+      const running = read('settleElimination(epoch)');
+      t.after(async () => {
+        read('reset(12)');
+        await running;
+      });
+      await until(() => read('apiWaiting!==null'));
+      assert.equal(read('apiWaiting.code'), 'INVALID_ACTION');
+      assert.equal(read('paused'), true);
+      assert.equal(read('game.phase'), 'hunter');
+      assert.equal(read('game.pendingHunter'), 6);
+      assert.equal(read('game.winner'), null);
+      assert.equal(read('game.players[0].alive'), true);
+      assert.equal(read('game.logs.some(e=>e.kind==="hunter-result")'), false);
+      assert.equal(requests.length, 1);
+      assert.deepEqual(requests[0].action.allowedTargets, [1, 9]);
+      assert.match(requests[0].messages[0].content, /必须明确提供 target 字段/);
+      assert.equal(events[0].validation.rule, rule);
+      await new Promise(setImmediate);
+      assert.equal(requests.length, 1);
+      read('retryAPI()');
+      await running;
+      assert.equal(requests.length, 2);
+      assert.equal(read('paused'), false);
+      assert.equal(read('game.pendingHunter'), null);
+      assert.equal(read('game.winner'), target === null ? '狼人' : '好人');
+      assert.equal(read('game.players[0].alive'), target === null);
+      await new Promise((resolve) => setTimeout(resolve, 35));
+      const validated = events.filter((event) => event.code === 'ACTION_VALIDATED');
+      assert.equal(validated.length, 1);
+      assert.equal(validated[0].task, 'hunter');
+      assert.deepEqual(validated[0].validatedAction, { target });
+    });
+  }
 });

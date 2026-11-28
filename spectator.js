@@ -391,7 +391,10 @@ function animateEvent(event, token) {
     winner: game.winner === '狼人' ? 'wolf-win' : 'good-win',
     'no-winner': 'no-winner',
   }[event.kind];
-  if (cue && !(event.kind === 'hunter-result' && !/猎人带走/.test(event.publicText || '')))
+  const hunterShot =
+    (Number.isInteger(event.shooter) && Number.isInteger(event.target)) ||
+    /猎人.*带走/.test(event.publicText || '');
+  if (cue && (event.kind !== 'hunter-result' || hunterShot))
     effects?.play(cue, event.id || epoch + ':' + event.round + ':' + event.kind);
   return presentationWait(
     event.kind === 'winner' ? 5000 : 1800,
@@ -1042,6 +1045,9 @@ function spectatorExport(perspective = spectatorPrefs.perspective) {
         round: e.round,
         time: e.time,
         text: NightfallObserver.project(e, perspective),
+        ...(e.kind === 'hunter-result' && Number.isInteger(e.shooter) && Number.isInteger(e.target)
+          ? { kind: e.kind, shooter: e.shooter + 1, target: e.target + 1 }
+          : {}),
       })),
     ...(perspective === 'god' || game.phase === 'ended'
       ? { roles: game.players.map((p) => ({ seat: p.id + 1, name: name(p.id), role: p.role })) }

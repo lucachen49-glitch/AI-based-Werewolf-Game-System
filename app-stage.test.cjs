@@ -1912,3 +1912,51 @@ test('狼人仅首轮分歧时再投，首轮记录只给第二轮狼人，女�
     assert.equal(read('game.alive().length'), 5);
   }
 });
+
+test('猎人公开结果贯通观战、导出与枪声，旧公告兼容且放弃保持私有', async () => {
+  const { context } = setup(new Map(), false);
+  const read = (code) => vm.runInContext(code, context);
+  prepareAuto(context, 12);
+  const sounds = [];
+  context.captureHunterSound = (cue) => sounds.push(cue);
+  read('effects.play=captureHunterSound;');
+  read(
+    'game.start();game.players.forEach((p,i)=>p.role=Nightfall.ROLES[12][i]);game.resolveNight({5:{poison:8}},6);game.shoot(0);syncLogs();',
+  );
+  const event = read('observerEvents.find(e=>e.kind==="hunter-result")');
+  assert.equal(event.shooter, 6);
+  assert.equal(event.target, 0);
+  assert.deepEqual(Array.from(event.actors), [6]);
+  assert.match(event.publicText, /7 号猎人发动技能，带走 1 号玩家/);
+  for (const perspective of ['public', 'god']) {
+    const exported = JSON.parse(
+      read('JSON.stringify(spectatorExport(' + JSON.stringify(perspective) + '))'),
+    );
+    const result = exported.commentary.find((item) => item.kind === 'hunter-result');
+    assert.equal(result.shooter, 7);
+    assert.equal(result.target, 1);
+    assert.match(result.text, /7 号猎人发动技能，带走 1 号玩家/);
+  }
+  await read('animateEvent(observerEvents.find(e=>e.kind==="hunter-result"),epoch)');
+  assert.deepEqual(sounds, ['hunter']);
+  const legacy = context.NightfallObserver.commentary({
+    text: '猎人带走了 1 号玩家。',
+    round: 1,
+    phase: 'hunter',
+  });
+  assert.equal(legacy.kind, 'hunter-result');
+  context.legacyHunterEvent = legacy;
+  await read('animateEvent(legacyHunterEvent,epoch)');
+  assert.deepEqual(sounds, ['hunter', 'hunter']);
+  const abandoned = context.NightfallObserver.commentary({
+    text: '猎人放弃开枪。',
+    private: true,
+    round: 1,
+    phase: 'hunter',
+  });
+  assert.equal(abandoned.kind, 'hunter-result');
+  assert.equal(context.NightfallObserver.project(abandoned, 'public'), '');
+  context.abandonedHunterEvent = abandoned;
+  await read('animateEvent(abandonedHunterEvent,epoch)');
+  assert.deepEqual(sounds, ['hunter', 'hunter']);
+});
