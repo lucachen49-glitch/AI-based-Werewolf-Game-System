@@ -584,6 +584,121 @@ test('无声或失败阅读时长按字数计算并封顶280秒，气泡结束�
   await failed;
 });
 
+test('竖屏无声字幕在首回调延迟、中途卡顿及暂停恢复后完整逐段显示', async (t) => {
+  for (const { count, text } of [
+    { count: 6, text: '这是开头应该完整显示的内容，我们接下来核对所有玩家发言。最后核对票型。' },
+    { count: 12, text: '😀线索，'.repeat(350) },
+  ])
+    await t.test(count + ' 人发言，' + Array.from(text).length + ' 个字符', async (t) => {
+      const { context } = setup(new Map(), false, false, false, true),
+        read = (code) => vm.runInContext(code, context),
+        timers = new Map(),
+        completed = new Map();
+      let now = 0,
+        timerId = 0;
+      read(
+        'reset(' +
+          count +
+          ');game.start();game.phase="discussion";busy=true;portraitMode=true;voiceEnabled=false;presentationDelayScale=1',
+      );
+      context.performance = { now: () => now };
+      context.setTimeout = (callback, delay) => {
+        const id = ++timerId;
+        timers.set(id, { callback, delay });
+        return id;
+      };
+      context.clearTimeout = (id) => timers.delete(id);
+      context.originalApplyCaption = read('applyCaption');
+      context.rememberCaption = (line, frame) => {
+        if (frame.text === line.segments[frame.index].text) completed.set(frame.index, frame.text);
+      };
+      read(
+        'applyCaption=(line,frame)=>{rememberCaption(line,frame);originalApplyCaption(line,frame)}',
+      );
+      context.subtitleText = text;
+      const playing = read('showPlayerSpeech({id:0,text:subtitleText})');
+      let ended = false;
+      playing.then(() => (ended = true));
+      t.after(async () => {
+        read('reset()');
+        await playing;
+      });
+      const flush = async () => {
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+      };
+      const advance = async (elapsed) => {
+        const entry = timers.entries().next().value;
+        assert.ok(entry, '字幕播放应当保留下一次计时回调');
+        const [id, timer] = entry;
+        timers.delete(id);
+        now += elapsed ?? timer.delay;
+        timer.callback();
+        await flush();
+      };
+      for (let i = 0; i < 10 && read('speechBubble.stage') !== 'reading'; i++) await advance();
+      assert.equal(read('speechBubble.stage'), 'reading');
+      assert.equal(read('speechBubble.caption'), Array.from(text)[0]);
+      assert.equal(read('$("portraitCaption").textContent'), Array.from(text)[0]);
+      const segments = JSON.parse(read('JSON.stringify(speechBubble.segments)'));
+      await advance(4500);
+      assert.equal(read('speechBubble.chunkIndex'), 0);
+      assert.equal(read('speechBubble.caption'), Array.from(text)[0]);
+      read('togglePause()');
+      await flush();
+      const frozen = read('speechBubble.caption');
+      await advance(4500);
+      assert.equal(read('speechBubble.caption'), frozen);
+      read('togglePause()');
+      await flush();
+      const line = read('speechBubble');
+      read('setPortraitMode(false);setPortraitMode(true)');
+      await flush();
+      assert.equal(read('speechBubble'), line);
+      assert.equal(read('$("portraitCaption").textContent'), frozen);
+      await advance(4500);
+      assert.equal(read('speechBubble.chunkIndex'), 0);
+      let stalled = false;
+      for (let updates = 0; !ended && updates < 18000; updates++) {
+        if (!stalled && completed.size > 0 && completed.size < segments.length) {
+          const index = read('speechBubble.chunkIndex');
+          await advance(60000);
+          assert.equal(read('speechBubble.chunkIndex'), index);
+          stalled = true;
+        } else await advance();
+      }
+      assert.ok(stalled, '应当验证播放中途卡顿');
+      assert.ok(ended, '字幕应当完整结束');
+      await playing;
+      assert.deepEqual(
+        [...completed.keys()],
+        segments.map((_, index) => index),
+      );
+      assert.equal([...completed.values()].join(''), text);
+      assert.equal(read('speechBubble'), null);
+      assert.equal(read('presentationWaiters.size'), 0);
+      assert.equal(timers.size, 0);
+    });
+});
+
+test('普通演出进度继续按实际经过时间推进', async () => {
+  const { context } = setup(new Map(), false, false),
+    frames = [];
+  let now = 0;
+  context.performance = { now: () => now };
+  context.setTimeout = (callback) => {
+    now += 4500;
+    queueMicrotask(callback);
+    return 1;
+  };
+  context.clearTimeout = () => {};
+  context.captureProgress = (progress) => frames.push(progress);
+  vm.runInContext('presentationDelayScale=1', context);
+  await vm.runInContext('presentationWait(4000,epoch,()=>true,false,captureProgress)', context);
+  assert.deepEqual(frames, [0, 1]);
+});
+
 test('生成、播放、暂停和短尾声有独立气泡状态，下一位立即替换', async () => {
   const { context } = setup(new Map(), false, false),
     { pending, audios } = installNatural(context, { hold: true });

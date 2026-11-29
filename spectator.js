@@ -765,6 +765,7 @@ async function presentationWait(
   valid = () => true,
   ignorePause = false,
   onProgress = null,
+  { catchUp = true } = {},
 ) {
   let remaining = ms * presentationDelayScale;
   const total = remaining;
@@ -785,7 +786,9 @@ async function presentationWait(
     });
     if (!waiting && (!paused || ignorePause)) {
       const elapsed = Math.max(0, performance.now() - start);
-      remaining = Math.max(0, remaining - (onProgress ? elapsed : Math.min(chunk, elapsed)));
+      // Reading subtitles must retain their display time after delayed callbacks.
+      const step = onProgress && catchUp ? elapsed : Math.min(chunk, elapsed);
+      remaining = Math.max(0, remaining - step);
       onProgress?.(1 - remaining / total);
     }
   }
@@ -850,6 +853,7 @@ async function showPlayerSpeech(line, { kind = 'dialogue', token = epoch } = {})
             NightfallObserver.captionFrame(speechBubble.segments, progress),
           );
       },
+      { catchUp: false },
     );
     if (fallbackTranscriptId && typeof recordingTranscriptEnd === 'function')
       recordingTranscriptEnd(fallbackTranscriptId, 'fallback-reading');
