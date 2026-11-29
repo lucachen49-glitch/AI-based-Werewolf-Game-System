@@ -130,8 +130,6 @@ let agentPersistenceRevision = 0,
 // Newer browser data wins, but keys now live only in the local service: reuse its stored secrets,
 // and rewrite legacy plaintext browser copies only after the service confirms the save.
 
-const RECENT_HISTORY_ROUNDS = 2;
-
 const voicePreviewTexts = {
   analysis: '我把前后两轮的发言对了一遍。现在还不能确定身份，我们先看理由，再看票型。',
   question: '等一下，你刚才的说法和上一轮不一样吧？为什么突然改票？我想听听你的解释。',

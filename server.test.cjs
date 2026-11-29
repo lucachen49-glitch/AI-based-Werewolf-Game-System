@@ -1156,7 +1156,9 @@ test('六与十二人发言按服务端行动信息添加结构化输出约束',
       const { post, seen } = await fixture(t, {
         agentLogger: (entry) => entries.push(entry),
         handler(req, res) {
-          const response = agentResponse('{"speech":"有效的完整发言"}');
+          const response = agentResponse(
+            JSON.stringify({ speakerSeat: seat, speech: '有效的完整发言' }),
+          );
           response.text = { format: { type: 'json_schema' } };
           res.end(JSON.stringify(response));
         },
@@ -1171,12 +1173,12 @@ test('六与十二人发言按服务端行动信息添加结构化输出约束',
       assert.equal(response.status, 200);
       assert.equal(
         (await response.json()).choices[0].message.content,
-        '{"speech":"有效的完整发言"}',
+        JSON.stringify({ speakerSeat: seat, speech: '有效的完整发言' }),
       );
       assert.equal(seen.length, 1);
       assert.equal(seen[0].body.text.format.type, 'json_schema');
       assert.equal(seen[0].body.text.format.strict, true);
-      assert.deepEqual(seen[0].body.text.format.schema.required, ['speech']);
+      assert.deepEqual(seen[0].body.text.format.schema.required, ['speakerSeat', 'speech']);
       assert.equal(seen[0].body.max_output_tokens, 25000);
       assert.equal(seen[0].body.reasoning.effort, 'high');
       assert.equal(entries.at(-1).requestedFormat, 'json_schema');
@@ -1914,4 +1916,65 @@ test('每局 Agent 请求与安全上下文分别保存，可独立下载', asyn
   const wrongMethod = await fetch(base + '/api/game-logs/game-one', { method: 'POST' });
   assert.equal(wrongMethod.status, 405);
   assert.equal(wrongMethod.headers.get('allow'), 'GET, HEAD');
+});
+
+test('超长发言校验日志保留规则与字符计数并清理无关内容', () => {
+  const { safeEntry } = require('./agent-log.cjs');
+  const input = {
+    event: 'validation_failed',
+    code: 'SPEECH_TOO_LONG',
+    validation: {
+      version: 1,
+      rule: 'SPEECH_TOO_LONG',
+      actualLength: 1401,
+      maxLength: 1400,
+      speech: 'private speech',
+    },
+  };
+  const entry = safeEntry(input);
+  assert.equal(entry.validation.actualLength, 1401);
+  assert.equal(entry.validation.maxLength, 1400);
+  assert.equal(entry.validation.field, 'speech');
+  assert.equal(entry.validation.expected, 'at_most_1400_unicode_characters');
+  assert.doesNotMatch(JSON.stringify(entry), /private speech/);
+  for (const invalid of [-1, 1.5, Infinity, '1401', Number.MAX_SAFE_INTEGER + 1]) {
+    const result = safeEntry({
+      ...input,
+      validation: { ...input.validation, actualLength: invalid },
+    });
+    assert.equal(result.validation.actualLength, undefined);
+  }
+});
+
+test('超长发言诊断经真实HTTP事件接口落盘并可关联原请求', async (t) => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { createAgentLogger } = require('./agent-log.cjs');
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'nightfall-speech-overflow-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const file = path.join(directory, 'agent-requests.jsonl');
+  const logger = createAgentLogger({ file });
+  const { base } = await fixture(t, { agentLogger: logger });
+  const response = await fetch(base + '/api/agent-events', {
+    method: 'POST',
+    headers: { Origin: base, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      requestId: 'speech-overflow-1',
+      task: 'speech',
+      seat: 1,
+      round: 1,
+      code: 'SPEECH_TOO_LONG',
+      validation: { version: 1, rule: 'SPEECH_TOO_LONG', actualLength: 1401, maxLength: 1400 },
+    }),
+  });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).saved, true);
+  await logger.flush();
+  const entry = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.equal(entry.requestId, 'speech-overflow-1');
+  assert.equal(entry.event, 'validation_failed');
+  assert.equal(entry.code, 'SPEECH_TOO_LONG');
+  assert.equal(entry.validation.actualLength, 1401);
+  assert.equal(entry.validation.maxLength, 1400);
 });

@@ -115,7 +115,10 @@ function createAgentConfigStore(file = configPath) {
       );
     }
     serializedProfiles(profiles);
-    return { profiles, savedAt: record.savedAt };
+    return {
+      profiles: profiles.map((profile) => ({ ...profile, historyContext: 'full' })),
+      savedAt: record.savedAt,
+    };
   }
   return {
     async loadPublic() {
@@ -186,6 +189,7 @@ function createAgentConfigStore(file = configPath) {
                 ? previous[revision]
                 : 0) + (value !== (previous[field] || '') ? 1 : 0);
           }
+          next.historyContext = 'full';
           return next;
         });
         const serialized = serializedProfiles(profiles);

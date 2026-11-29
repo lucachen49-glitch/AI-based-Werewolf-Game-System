@@ -185,7 +185,7 @@ test('所有 API 席位包含 1 号位，模型独立且全程自动发言投票
     assert.ok(seen.length < 300);
     const result =
       task === 'speech'
-        ? { speech: `我是 ${view.seat} 号，我会独立判断。` }
+        ? { speakerSeat: view.seat, speech: `我是 ${view.seat} 号，我会独立判断。` }
         : task === 'night' && view.role === '女巫'
           ? { save: !!view.potions.save, poison: null }
           : { target: view.allowedTargets[0] ?? null };

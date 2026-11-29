@@ -705,6 +705,7 @@ async function handleAgentEvent(req, res, agentLogger) {
       'INVALID_AGENT_RESPONSE',
       'AGENT_OUTPUT_TRUNCATED',
       'INVALID_ACTION',
+      'SPEECH_TOO_LONG',
       'AGENT_WAIT_CANCELLED',
       'AGENT_CONFIG_CHANGED',
     ]);

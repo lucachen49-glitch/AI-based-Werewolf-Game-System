@@ -11,9 +11,7 @@ function renderPortraitAPIStatus(title, detail) {
   if (!portraitMode) return;
   const preparation = preparedSpeech && !preparedSpeech.active ? preparedSpeech : null;
   const voting = voteBatchStatus();
-  const current = publicSettlement()
-      ? null
-      : voting?.batch || apiWaiting || agentPending || preparation?.attempt,
+  const current = voting?.batch || apiWaiting || agentPending || preparation?.attempt,
     waiting = !!current;
   bar.classList.toggle('waiting', waiting);
   const elapsed = current
@@ -37,7 +35,7 @@ function renderPortraitAPIStatus(title, detail) {
           '秒' +
           (voting.failed.length ? ' · 待重试' : paused ? ' · 已暂停' : '')
         : current
-          ? (publicNight() ? '夜间行动' : current.id + 1 + '号') +
+          ? (publicSettlement() ? '出局结算' : publicNight() ? '夜间行动' : current.id + 1 + '号') +
             ' · ' +
             (apiWaiting
               ? '已暂停，等待手动重试'
@@ -195,7 +193,14 @@ function renderPortraitCaption() {
   $('portraitFrame').dataset.caption = focus !== null ? 'speaker' : 'narration';
   let label = '旁白',
     text = '';
-  if (line) {
+  if (publicSettlement()) {
+    label = apiWaiting ? '结算已暂停' : '旁白';
+    text = apiWaiting
+      ? '结算遇到接口问题，请手动重试当前行动。'
+      : agentPending
+        ? '正在结算出局情况，等待接口返回。'
+        : '正在结算出局情况。';
+  } else if (line) {
     label = line.id + 1 + ' 号 · ' + name(line.id) + (line.kind === 'replay' ? ' · 重播' : '');
     text =
       line.caption ||
@@ -206,8 +211,6 @@ function renderPortraitCaption() {
           : '…');
   } else if (stalemateRound !== null) {
     text = '连续 ' + game.noEliminationRounds + ' 轮无人出局。请选择继续或结束本局。';
-  } else if (publicSettlement()) {
-    text = '正在结算出局情况。';
   } else if (apiWaiting) {
     label = '行动已暂停';
     text = privateNight

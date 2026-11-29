@@ -615,7 +615,18 @@ test('十二人 Agent 不接收人物秘密，剧情选择按人数保存并映�
       ? (sent.push(JSON.parse(options.body)),
         {
           ok: true,
-          json: async () => ({ choices: [{ message: { content: '{"speech":"请说明依据。"}' } }] }),
+          json: async () => ({
+            choices: [
+              {
+                message: {
+                  content: JSON.stringify({
+                    speakerSeat: JSON.parse(options.body).action.seat,
+                    speech: '请说明依据。',
+                  }),
+                },
+              },
+            ],
+          }),
         })
       : { ok: true, json: async () => S.context(s, Number(/context\/(\d+)/.exec(url)[1])) };
   vm.runInContext(
@@ -809,7 +820,8 @@ test('六人与十二人旧 Agent 配置恢复后发言上限、token预算及 x
             {
               message: {
                 content: JSON.stringify({
-                  speech: '发'.repeat(1501),
+                  speakerSeat: 1,
+                  speech: '发'.repeat(1400),
                   target: null,
                   save: false,
                   poison: null,
@@ -1202,3 +1214,60 @@ test('服务端配置较新时迁移旧密钥，保留服务端模型和人格�
     }
   }
 });
+
+test('旧缺省、recent、full历史配置在加载、序列化和本地保存时统一完整历史', () => {
+  const { context } = setup(new Map(), false);
+  const read = (code) => vm.runInContext(code, context);
+  const restored = JSON.parse(
+    read(
+      'JSON.stringify(buildProfiles([{name:"旧缺省"},{historyContext:"recent"},{historyContext:"full"}]))',
+    ),
+  );
+  assert.ok(restored.every((profile) => profile.historyContext === 'full'));
+  for (const helper of ['serializedProfilesFor', 'localProfileCopy']) {
+    const saved = JSON.parse(
+      read(
+        'JSON.stringify(' + helper + '([{historyContext:"recent"},{historyContext:"full"},{}]))',
+      ),
+    );
+    assert.ok(saved.every((profile) => profile.historyContext === 'full'));
+  }
+  read('profiles[0].historyContext="recent";openAgent(0);saveAgent()');
+  assert.equal(read('profiles[0].historyContext'), 'full');
+});
+
+test(
+  '服务端旧加密配置加载与保存均将历史范围迁移为full',
+  { skip: process.platform !== 'win32' },
+  async (t) => {
+    const { createAgentConfigStore } = require('./agent-config.cjs');
+    const { protectSecret } = require('./image-config.cjs');
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'nightfall-history-migration-'));
+    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+    const file = path.join(directory, 'profiles.json');
+    const legacy = Array.from({ length: 12 }, (_, i) => ({
+      name: '席位' + (i + 1),
+      endpoint: 'https://example.test/v1',
+      model: 'test-model',
+      ...(i % 3 === 0 ? {} : { historyContext: i % 3 === 1 ? 'recent' : 'full' }),
+    }));
+    fs.writeFileSync(
+      file,
+      JSON.stringify({
+        version: 1,
+        protection: 'windows-dpapi-current-user',
+        savedAt: '2026-11-28T00:00:00.000Z',
+        encryptedProfiles: await protectSecret(JSON.stringify(legacy)),
+      }),
+    );
+    const store = createAgentConfigStore(file);
+    const loaded = await store.loadPublic();
+    assert.ok(loaded.profiles.every((profile) => profile.historyContext === 'full'));
+    const saved = await store.save(legacy);
+    assert.ok(saved.profiles.every((profile) => profile.historyContext === 'full'));
+    const persisted = JSON.parse(
+      await protectSecret(JSON.parse(fs.readFileSync(file, 'utf8')).encryptedProfiles, true),
+    );
+    assert.ok(persisted.every((profile) => profile.historyContext === 'full'));
+  },
+);

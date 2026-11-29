@@ -571,6 +571,7 @@ function logAgentEvent(attempt, code, diagnostic = {}) {
         'INVALID_AGENT_RESPONSE',
         'AGENT_OUTPUT_TRUNCATED',
         'INVALID_ACTION',
+        'SPEECH_TOO_LONG',
         'AGENT_WAIT_CANCELLED',
         'AGENT_CONFIG_CHANGED',
       ].includes(code))
@@ -664,6 +665,7 @@ function startAgentAttempt(id, task, preparation = null) {
 
 function showAgentAttempt(attempt) {
   agentPending = attempt;
+  renderStatus();
   const tick = () => {
     if (agentPending !== attempt) return;
     renderAction();
@@ -750,19 +752,47 @@ async function decision(id, task, extra = {}, preparation = null) {
 }
 
 function buildAgentContext(id, task, extra = {}, state = game) {
-  const decision = ['vote', 'night'].includes(task),
-    fullHistory = decision && profiles[id]?.historyContext === 'full';
   const context = state.context(
     id,
     profiles.map((p, i) => name(i)),
-    {
-      includeAllSpeeches: fullHistory,
-      recentSpeechRounds: decision && !fullHistory ? RECENT_HISTORY_ROUNDS : null,
-      includeAllPublicEvents: decision,
-      includeVoteHistory: task === 'speech' || task === 'vote',
-    },
   );
-  if (task === 'speech' && state.phase === 'lastWords') context.lastWords = true;
+  if (task === 'speech') {
+    context.selfVoteHistory = state.voteHistory.flatMap(({ round, stage, ballots }) => {
+      const ballot = ballots.find(({ seat }) => seat === id + 1);
+      return ballot ? [{ round, stage, eligible: ballot.eligible, target: ballot.target }] : [];
+    });
+    const lastWords = state.phase === 'lastWords';
+    const pk = !lastWords && !!state.pk;
+    const order = lastWords
+      ? state.lastWordsQueue
+      : pk
+        ? state.pk
+        : state.speechOrder.length
+          ? state.speechOrder
+          : state.alive().map((player) => player.id);
+    const pending = order.filter(
+      (seat) =>
+        lastWords ||
+        (state.players[seat].alive &&
+          !state.speeches.some((speech) => speech.id === seat && speech.pk === pk)),
+    );
+    const position = pending.indexOf(id);
+    const remaining = position < 0 ? [] : pending.slice(position + 1);
+    context.speechTurn = {
+      stage: lastWords ? 'lastWords' : pk ? 'pk' : 'discussion',
+      pendingSeats: pending.map((seat) => seat + 1),
+      remainingSeats: remaining.map((seat) => seat + 1),
+      isLastSpeaker: position >= 0 && remaining.length === 0,
+      nextStage: lastWords
+        ? state.lastWordsDestination === 'night'
+          ? 'night'
+          : 'discussion'
+        : pk
+          ? 'pkVote'
+          : 'initialVote',
+    };
+    if (lastWords) context.lastWords = true;
+  }
   if (task === 'night' && state.players[id].role === '狼人' && extra.firstRoundChoices) {
     context.firstRoundChoices = state
       .wolfChoices(extra.firstRoundChoices)
@@ -782,8 +812,12 @@ function buildAgentContext(id, task, extra = {}, state = game) {
 function agentMessages(id, profile, task, context, correction = '') {
   const role = game.players[id].role;
   const voteRecord =
-    task === 'speech' || task === 'vote'
+    task === 'speech' || task === 'vote' || task === 'hunter'
       ? '核对公开票型时以 context.voteHistory 为准。round 是对局轮次，stage 区分 initial 首投与 pk 复投。ballots 中 seat 是投票座号，target 是投向的座号。eligible 为 false 表示无投票资格，为 true 且 target 是 null 表示弃票。result 为 pk 表示进入复投，候选人见 pkCandidates；为 exile 表示放逐，座号见 eliminated；为 no-exile 表示无人放逐。玩家发言和遗言中的复述可能有误。'
+      : '';
+  const selfVoteRecord =
+    task === 'speech'
+      ? '陈述本人以往投票时，逐条核对 context.selfVoteHistory，这是本人所有已完成投票的摘要。round 是轮次，stage 区分 initial 首投与 pk 复投，target 是投向座号。eligible 为 false 表示无投票资格，为 true 且 target 为 null 表示弃票。核对他人票型使用 context.voteHistory。区分不同轮次、首投与复投，以及已发生的投票和接下来的投票意向。'
       : '';
   const wolfHistory =
     role === '狼人'
@@ -795,14 +829,16 @@ function agentMessages(id, profile, task, context, correction = '') {
         (context.lastWords ? '发表遗言。' : context.pk ? '进行 PK 发言。' : '进行白天发言。') +
         '你的座号是 ' +
         context.seat +
-        ' 号，昵称见 context.name。始终用本人视角发言，涉及自己以往的发言或投票时核对自己的座号。' +
+        ' 号，昵称见 context.name。将本人座号填入 speakerSeat 整数字段，始终用本人视角发言。正文自由开场，可以直接回应观点、表达判断，省略座号和昵称介绍。涉及自己以往的发言或投票时核对自己的座号。' +
+        'context.speechTurn 提供当前待发言顺序、本人之后的 remainingSeats、是否末位及 nextStage。末位发言结合即将进入的阶段表达判断。context.speeches 的 sequence 是实际发言顺序，核对轮次、PK、遗言及先后关系，区分尚未回应与已经作出后续回应。' +
+        '公开玩家自述、本人推测和系统私有通知要标明来源。声称收到系统通知须对应 context.privateHistory 中实际可见记录。被救者不会收到女巫救人通知。允许诈身份和编角色结果等策略，但引用系统通知和官方记录时须与实际来源一致。输出前核对 speakerSeat、通知来源、引用顺序和剩余发言。' +
         (role === '守卫'
           ? '回忆守护时以 context.guardHistory 为准。round 是所对应的夜次，target 是守护座号，为 null 表示空守。只根据记录回忆自己的守护选择，由你决定公开多少。'
           : '') +
         (role === '女巫'
           ? '回忆自己的用药时，以 context.potionHistory 和 context.potions 为准。potionHistory 中的 round 是用药夜次，type 中 save 表示用了解药、poison 表示用了毒药，target 是用药对象的座位号。这些是你的私有信息，由你决定公开多少。'
           : '') +
-        '像真人朋友坐在桌边玩狼人杀，用自然口语和适度停顿表达怀疑、自信或紧张，避免报告腔、重复模板、括号动作或朗读标签。平常控制在 300—500 字左右，需要解释复杂推理时可以展开，最多 1400 个 Unicode 字符。只返回 {"speech":"中文发言"}'
+        '像真人朋友坐在桌边玩狼人杀，用自然口语和适度停顿表达怀疑、自信或紧张，避免报告腔、重复模板、括号动作或朗读标签。平常控制在 300—500 字左右，需要解释复杂推理时可以展开，最多 1400 个 Unicode 字符。只返回 {"speakerSeat":本人整数座号,"speech":"中文发言"}'
       : task === 'night' && role === '女巫'
         ? '只返回 {"save":true或false,"poison":座位号或null}。save 表示是否对 context.tonightVictim 使用解药，合法性由 context.nightRules.canSave 决定；canSave 为 true 表示允许救当前狼刀目标，若目标是女巫本人则允许自救，但不代表必须用药。poison 若选择座位号，必须来自 context.allowedTargets；null 表示不用毒。一晚最多使用一瓶药。'
         : task === 'night' && role === '狼人'
@@ -823,7 +859,7 @@ function agentMessages(id, profile, task, context, correction = '') {
   return [
     {
       role: 'system',
-      content: `你是狼人杀玩家。你的人格：${profile.personality}。本局规则：${Nightfall.RULES}。凡需要选择座位目标的行动，目标只能从 context.allowedTargets 选择，或使用 null 放弃行动。遵守规则，不虚构私有信息。狼人阵营需隐藏身份，好人需推理找狼。游戏采用屠边规则：狼人全部出局好人胜，神职或平民任一阵营全部出局狼人胜，双条件同时满足时好人胜。数字目标使用1开始的座位号。${schema}。 ${voteRecord}${wolfHistory}${correction}输出必须是一个合法的 JSON 对象，不要附加解释、分析、代码块或多个候选。字符串中的双引号、反斜杠和换行必须使用 JSON 转义。只在最终答案中输出本次行动。`,
+      content: `你是狼人杀玩家。你的人格：${profile.personality}。本局规则：${Nightfall.RULES}。凡需要选择座位目标的行动，目标只能从 context.allowedTargets 选择，或使用 null 放弃行动。遵守规则，引用实际系统通知时核对来源。context.privateHistory 是本人按轮次保存的私有观察与已采纳行动，data.target 等座号均从1开始；结合官方公开记录核对回忆，由你决定公开多少。狼人阵营需隐藏身份，好人需推理找狼。游戏采用屠边规则：狼人全部出局好人胜，神职或平民任一阵营全部出局狼人胜，双条件同时满足时好人胜。数字目标使用1开始的座位号。${schema}。 ${voteRecord}${selfVoteRecord}${wolfHistory}${correction}输出必须是一个合法的 JSON 对象，不要附加解释、分析、代码块或多个候选。字符串中的双引号、反斜杠和换行必须使用 JSON 转义。只在最终答案中输出本次行动。`,
     },
     { role: 'user', content: JSON.stringify({ task, context }) },
   ];
@@ -842,6 +878,8 @@ function actionValidationError(message, code, rule, field, result, context, text
     validation.fieldTypes = {};
     for (const name of ['target', 'save', 'poison', 'speech'])
       validation.fieldTypes[name] = valueType(result[name]);
+    if (field === 'speakerSeat' || Object.hasOwn(result, 'speakerSeat'))
+      validation.fieldTypes.speakerSeat = valueType(result.speakerSeat);
   }
   if (field === 'target' || field === 'poison') {
     validation.isInteger = Number.isInteger(value);
@@ -868,28 +906,61 @@ function validateAgentDecision(id, task, text, context, extra = {}) {
       'action',
     );
   if (task === 'speech') {
+    const seatRule =
+      result.speakerSeat === undefined
+        ? 'SPEAKER_SEAT_REQUIRED'
+        : !Number.isInteger(result.speakerSeat)
+          ? 'SPEAKER_SEAT_TYPE'
+          : result.speakerSeat < 1 || result.speakerSeat > context.players.length
+            ? 'SPEAKER_SEAT_RANGE'
+            : result.speakerSeat !== context.seat
+              ? 'SPEAKER_SEAT_MISMATCH'
+              : null;
+    if (seatRule) {
+      const error = invalid(
+        'speakerSeat 必须是本人当前整数座号，请重新生成完整发言。',
+        'INVALID_AGENT_RESPONSE',
+        seatRule,
+        'speakerSeat',
+      );
+      error.validation.expectedSeat = context.seat;
+      if (Number.isSafeInteger(result.speakerSeat))
+        error.validation.actualSeat = result.speakerSeat;
+      throw error;
+    }
     if (result.speech === undefined)
       throw invalid(
-        '发言格式错误，已暂停当前行动，请手动重试。',
+        '发言必须包含非空的 speech 字符串，请重新生成完整发言。',
         'INVALID_AGENT_RESPONSE',
         'SPEECH_REQUIRED',
         'speech',
       );
     if (typeof result.speech !== 'string')
       throw invalid(
-        '发言格式错误，已暂停当前行动，请手动重试。',
+        '发言必须包含非空的 speech 字符串，请重新生成完整发言。',
         'INVALID_AGENT_RESPONSE',
         'SPEECH_TYPE',
         'speech',
       );
     if (!result.speech.trim())
       throw invalid(
-        '发言格式错误，已暂停当前行动，请手动重试。',
+        '发言必须包含非空的 speech 字符串，请重新生成完整发言。',
         'INVALID_AGENT_RESPONSE',
         'SPEECH_EMPTY',
         'speech',
       );
-    result.speech = limitSpeech(result.speech);
+    const length = Limits.unicodeLength(result.speech);
+    if (length > Limits.SPEECH_CHAR_LIMIT) {
+      const error = invalid(
+        `发言共 ${length} 个字符，最多允许 ${Limits.SPEECH_CHAR_LIMIT} 个字符，请缩短后重新生成。`,
+        'SPEECH_TOO_LONG',
+        'SPEECH_TOO_LONG',
+        'speech',
+      );
+      error.validation.actualLength = length;
+      error.validation.maxLength = Limits.SPEECH_CHAR_LIMIT;
+      throw error;
+    }
   }
   if (task === 'night' && game.players[id].role === '女巫') {
     if (result.save === undefined)
@@ -935,29 +1006,219 @@ function validateAgentDecision(id, task, text, context, extra = {}) {
   };
 }
 
+function speechSeatNumber(value) {
+  return /^\d+$/u.test(value)
+    ? Number(value)
+    : '一 二 三 四 五 六 七 八 九 十 十一 十二'.split(' ').indexOf(value) + 1;
+}
+
+function unquotedSpeech(speech) {
+  return speech.normalize('NFKC').replace(/“[^”]*”|「[^」]*」|『[^』]*』|"[^"\n]*"/gu, '');
+}
+
 function hasWrongSpeechSeat(speech, context) {
-  const opening = speech.normalize('NFKC').trimStart();
-  const claim = opening.match(
-    /^我\s*(?:(?:才是|就是|是)\s*)?第?\s*(\d{1,2}|十[一二]?|[一二三四五六七八九])\s*号(?:玩家)?/u,
-  );
-  if (!claim) return false;
-
-  const seat = /^\d/.test(claim[1])
-    ? Number(claim[1])
-    : '一 二 三 四 五 六 七 八 九 十 十一 十二'.split(' ').indexOf(claim[1]) + 1;
-  if (seat === context.seat) return false;
-
-  const rest = opening.slice(claim[0].length).trimStart();
-  const claimedName = context.players
-    .find((player) => player.seat === seat)
-    ?.name.normalize('NFKC');
-  const delimiter = /^(?:$|[,.!?;:、。！？…])/u;
-  return (
-    delimiter.test(rest) ||
-    (!!claimedName &&
+  const text = unquotedSpeech(speech).trimStart();
+  const claims = [
+    ...text.matchAll(
+      /(?:^|[，,。！？!?\n])\s*(?:我\s*(?:(?:才是|就是|是)\s*)?|这里是\s*|这边是\s*|现在是\s*)第?\s*(\d{1,2}|十[一二]?|[一二三四五六七八九])\s*号(?:玩家)?/gu,
+    ),
+  ];
+  const bareClaim = text.match(/^(\d{1,2}|十[一二]?|[一二三四五六七八九])\s*号(?:玩家)?/u);
+  if (bareClaim) claims.push(bareClaim);
+  for (const claim of claims) {
+    const seat = speechSeatNumber(claim[1]);
+    if (seat === context.seat) continue;
+    const rest = text.slice(claim.index + claim[0].length).trimStart();
+    const claimedName = context.players
+      .find((player) => player.seat === seat)
+      ?.name.normalize('NFKC');
+    const delimiter = /^(?:$|[,.!?;:、。！？…])/u;
+    const hasName =
+      claimedName &&
       rest.startsWith(claimedName) &&
-      delimiter.test(rest.slice(claimedName.length).trimStart()))
+      delimiter.test(rest.slice(claimedName.length).trimStart());
+    if (claim === bareClaim) {
+      // A bare seat label needs a self-introduction and cannot simply address another player.
+      if (/我(?:先)?(?:回应|回答|问|请问)[你您]/u.test(rest)) continue;
+      if (
+        (hasName || delimiter.test(rest)) &&
+        /^[\s\S]{0,16}?[，,。:：]\s*我(?:来|先(?:说|讲|回应)|接着|开始|本轮(?:想|先)|这轮(?:想|先))/u.test(
+          rest,
+        )
+      )
+        return true;
+    } else if (delimiter.test(rest) || hasName) return true;
+  }
+  return false;
+}
+
+function speechFactIssues(speech, context) {
+  const issues = [];
+  const text = unquotedSpeech(speech);
+  const seatToken = '(\\d{1,2}|十[一二]?|[一二三四五六七八九])\\s*号';
+  const uncertain =
+    /如果|假如|假设|要是|也许|可能|或许|难道|是否|会不会|并非|并不|不是|不代表|不能说|我没(?:有)?说/u;
+  for (const sentence of text.match(/[^。！？!?；;\n]+[。！？!?；;]?/gu) || []) {
+    if (!sentence.trim() || uncertain.test(sentence) || /[？?]/u.test(sentence)) continue;
+    const roundMatch = sentence.match(/第(\d{1,2}|十[一二]?|[一二三四五六七八九])(?:轮|天|夜)/u);
+    const round = roundMatch
+      ? speechSeatNumber(roundMatch[1])
+      : /前天|前两轮/u.test(sentence)
+        ? context.round - 2
+        : /昨天|昨日|上一轮|上轮/u.test(sentence)
+          ? context.round - 1
+          : /首夜|第一晚/u.test(sentence)
+            ? 1
+            : context.round;
+    const stage = /遗言/u.test(sentence)
+      ? 'lastWords'
+      : /PK|复投/iu.test(sentence)
+        ? 'pk'
+        : context.speechTurn?.stage || 'discussion';
+    const detail = { round, stage };
+    const asserted = sentence.replace(
+      /[^，,]*(?:没有|没收到|未收到|没得到|未得到|不曾)[^，,]*/gu,
+      '',
+    );
+    const source =
+      /我(?:有|收到|接到|获得|拿到)[^，,]{0,40}(?:私有信息|私下(?:通知|提示)|系统(?:通知|提示)|主持人(?:通知|提示))|(?:系统|主持人)(?:曾经|已经|刚才|私下|明确|直接|亲自|确实|也|还|都|早就|就|向我)*[，,\s]*(?:通知|告诉|提示|告知)(?:过)?我|我[^，,]{0,8}(?:收到|接到)[^，,]{0,12}(?:通知|提示)/u.test(
+        asserted,
+      );
+    const saved = /救(?:了|过|下)?我|我被[^，,]{0,10}救|被救|获救/u.test(asserted);
+    const guarded = /守护成功|守住|守救|同守同救|被守/u.test(asserted);
+    const check =
+      /查验|验出|金水|查杀/u.test(asserted) ||
+      new RegExp(seatToken + '[^，,]{0,8}(?:好人|狼人)', 'u').test(asserted);
+    const knife = /刀口|狼刀|被刀/u.test(asserted);
+    const hunter = /开枪|开枪机会/u.test(asserted);
+    const privateSource = /私有信息|私下(?:通知|提示)|私密(?:通知|信息)/u.test(asserted);
+    if (source && (privateSource || saved || guarded || check || knife || hunter)) {
+      const hasRound =
+        roundMatch ||
+        /前天|前两轮|昨天|昨日|上一轮|上轮|首夜|第一晚|昨夜|昨晚|今夜|今晚/u.test(sentence);
+      const records = context.privateHistory || [];
+      const history = records.filter((entry) => !hasRound || entry.round === round);
+      // Older games may retain private check results without a per-round observation log.
+      if (context.role === '预言家' && !records.some((entry) => entry.type === 'seer-action'))
+        history.push(
+          ...Object.entries(context.checks || {}).map(([target, result]) => ({
+            type: 'seer-action',
+            data: { target: Number(target), result },
+          })),
+        );
+      if (context.role === '狼人' && !records.some((entry) => entry.type === 'wolf-result'))
+        history.push(
+          ...(context.wolfAttackHistory || [])
+            .filter((entry) => !hasRound || entry.round === round)
+            .map(({ target }) => ({ type: 'wolf-result', data: { target } })),
+        );
+      const observation = history.filter(
+        (entry) =>
+          entry.type === 'witch-observation' ||
+          entry.type === 'seer-action' ||
+          entry.type === 'wolf-result' ||
+          entry.type === 'hunter-opportunity',
+      );
+      // The engine has no saved-player or successful-guard notification.
+      if (saved || guarded || observation.length === 0) {
+        issues.push({ rule: 'SPEECH_PRIVATE_SOURCE', ...detail });
+      } else {
+        const target = asserted.match(new RegExp(seatToken, 'u'));
+        const seat = target ? speechSeatNumber(target[1]) : null;
+        const supported = observation.some((entry) => {
+          if (check)
+            return (
+              entry.type === 'seer-action' &&
+              (seat === null || entry.data.target === seat) &&
+              (!/金水|好人/u.test(asserted) || entry.data.result === '好人') &&
+              (!/查杀|狼人/u.test(asserted) || entry.data.result === '狼人')
+            );
+          if (knife)
+            return (
+              (entry.type === 'wolf-result' ||
+                (entry.type === 'witch-observation' && entry.data.victimVisible)) &&
+              (seat === null || entry.data.target === seat)
+            );
+          if (hunter) return entry.type === 'hunter-opportunity' && entry.data.canShoot;
+          return true;
+        });
+        if (!supported) issues.push({ rule: 'SPEECH_PRIVATE_SOURCE', ...detail });
+      }
+    }
+
+    const relation = new RegExp(
+      '(?=' +
+        seatToken +
+        '([^。！？]{0,60}?)(?:之后|以后|后)[，,\\s]*' +
+        seatToken +
+        '([^。！？]{0,80}))',
+      'gu',
+    );
+    for (const match of sentence.matchAll(relation)) {
+      const first = speechSeatNumber(match[1]);
+      const second = speechSeatNumber(match[3]);
+      if (first === second || !/说|发言|指出|质疑|问|反驳|提|批评/u.test(match[2])) continue;
+      const response = match[4].replace(
+        /(?:^|[，,])\s*(?:还|也|仍|尚|一直|从来|根本|并|确实|都)*(?:没有|没|未|不曾)[^，,]*/gu,
+        '',
+      );
+      if (
+        !/(?:又|就|才|随后|接着|然后|却|转而|直接|已经|开始)[^，,]{0,16}(?:说|解释|回应|反驳|改口|转|把|指)|回应了|解释了|改口|转移/u.test(
+          response,
+        )
+      )
+        continue;
+      const speeches = (context.speeches || []).filter(
+        (entry) =>
+          entry.round === round &&
+          (stage === 'lastWords'
+            ? entry.lastWords
+            : !entry.lastWords && !!entry.pk === (stage === 'pk')),
+      );
+      const firstIndex = speeches.findLastIndex((entry) => entry.seat === first);
+      if (
+        firstIndex >= 0 &&
+        !speeches.slice(firstIndex + 1).some((entry) => entry.seat === second)
+      ) {
+        issues.push({ rule: 'SPEECH_CHRONOLOGY', relatedSeats: [first, second], ...detail });
+      }
+    }
+    if (
+      context.speechTurn?.isLastSpeaker &&
+      !/明天|下一轮|下轮|下一天|赛后|未来/u.test(sentence) &&
+      /(?:等(?:听完|听听|待|到)?|听完|听听|根据|结合|看完)[^。！？]{0,16}(?:后续|后面|接下来|剩下|后置位)[^。！？]{0,8}(?:发言|回应|玩家|人)[^。！？]{0,24}再[^。！？]{0,8}(?:决定|定票|判断|投票|看|考虑)/u.test(
+        sentence,
+      )
+    ) {
+      issues.push({ rule: 'SPEECH_REMAINING_TURNS', ...detail });
+    }
+  }
+  return issues.filter(
+    (issue, index) => issues.findIndex((other) => other.rule === issue.rule) === index,
   );
+}
+
+function validateSpeechFacts(action, context, text) {
+  const issues = speechFactIssues(action.speech, context);
+  if (hasWrongSpeechSeat(action.speech, context)) issues.unshift({ rule: 'SPEECH_SEAT_MISMATCH' });
+  if (!issues.length) return;
+  const reasons = {
+    SPEECH_SEAT_MISMATCH: '正文自报座号与本人席位不符',
+    SPEECH_PRIVATE_SOURCE: '系统私有通知来源与本人实际可见记录不符',
+    SPEECH_CHRONOLOGY: '引用的后续回应与实际发言顺序不符',
+    SPEECH_REMAINING_TURNS: '本人已是本批末位，仍声称等待本批后续发言再决定',
+  };
+  const error = actionValidationError(
+    issues.map((issue) => reasons[issue.rule]).join('；') + '，请重新生成发言。',
+    'INVALID_AGENT_RESPONSE',
+    issues[0].rule,
+    'speech',
+    action,
+    context,
+    text,
+  );
+  error.validation.issues = issues;
+  throw error;
 }
 
 async function requestAgentDecision(id, task, extra, turnEpoch, preparation = null) {
@@ -993,23 +1254,30 @@ async function requestAgentDecision(id, task, extra, turnEpoch, preparation = nu
         throw Object.assign(Error('接口配置已修改，请重试当前行动。'), {
           code: 'AGENT_CONFIG_CHANGED',
         });
-      action = validateAgentDecision(id, task, text, context, extra);
-      if (task !== 'speech' || !hasWrongSpeechSeat(action.speech, context)) break;
-
-      const error = actionValidationError(
-        '发言自报座号与当前席位不符，已暂停当前行动，请手动重试。',
-        'INVALID_AGENT_RESPONSE',
-        'SPEECH_SEAT_MISMATCH',
-        'speech',
-        action,
-        context,
-        text,
-      );
-      if (correction) throw error;
+      let validationError;
+      try {
+        action = validateAgentDecision(id, task, text, context, extra);
+        if (task === 'speech') validateSpeechFacts(action, context, text);
+        break;
+      } catch (error) {
+        if (
+          task !== 'speech' ||
+          !['INVALID_AGENT_RESPONSE', 'SPEECH_TOO_LONG'].includes(error.code)
+        )
+          throw error;
+        validationError = error;
+      }
+      if (correction) throw validationError;
       correction =
-        '上一份发言开头报错了自己的座号。你是 ' + context.seat + ' 号，请从本人的视角重新生成。';
+        '上一份发言未通过校验。' +
+        validationError.message +
+        '你是 ' +
+        context.seat +
+        ' 号。只返回 {"speakerSeat":' +
+        context.seat +
+        ',"speech":"中文发言"}，正文自然开场，核对上下文后重新生成。';
       attempt.endedAt = Date.now();
-      logAgentEvent(attempt, error.code, error);
+      logAgentEvent(attempt, validationError.code, validationError);
       endAgentAttempt(attempt);
       attempt = startAgentAttempt(id, task, preparation);
     }
@@ -1059,6 +1327,14 @@ function localStoryDecision(id, task, extra) {
 }
 
 function startWolfChoices(actors, token, victim, firstRoundChoices = null) {
+  if (firstRoundChoices) {
+    const choices = game.wolfChoices(firstRoundChoices).map((choice) => ({
+      seat: choice.id + 1,
+      target: choice.target === null ? null : choice.target + 1,
+    }));
+    for (const player of actors)
+      game.rememberPrivate(player.id, 'wolf-confirmation', { choices }, 'observation');
+  }
   const batch = {
     kind: 'night',
     epoch: token,
@@ -1116,6 +1392,15 @@ async function collectWolfChoices(
     if (items.every((item) => item.status === 'done') && !paused) {
       batch.locked = true;
       const choices = Object.fromEntries(items.map((item) => [item.id, item.result]));
+      for (const item of items)
+        game.rememberPrivate(
+          item.id,
+          'wolf-choice',
+          {
+            target: item.result.target === null ? null : item.result.target + 1,
+          },
+          batch.firstRoundChoices ? 'confirmation' : 'initial',
+        );
       cancelVoteBatch();
       renderAction();
       return choices;
@@ -1138,6 +1423,7 @@ function cancelPreparedNightActions() {
 function prepareNightAction(player, token, victim) {
   if (!player || preparedNightActions.has(player.id) || profiles[player.id].control !== 'api')
     return;
+  game.observeNight(player.id, victim);
   preparedNightActions.set(
     player.id,
     prepareAgentAction(player.id, 'night', speechSequence(token), { victim }),
@@ -1154,6 +1440,7 @@ async function runNight(token = epoch) {
     const actors = game.alive().filter((p) => p.role === role);
     let wolfBatch = null;
     if (actors.length) {
+      for (const player of actors) game.observeNight(player.id, victim);
       addObserver(
         NightfallObserver.nightCue(
           role,

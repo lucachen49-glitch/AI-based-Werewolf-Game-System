@@ -104,7 +104,7 @@ test('女巫解药耗尽后不再获取狼刀目标，保留自己的药水信�
   assert.equal(view.potions.poison, true);
 });
 
-test('默认 recent 与显式 full 在 6/12 人对局中按最近两轮筛选发言', () => {
+test('旧 recent 与 full 配置在6/12人各行动均携带完整历史', () => {
   const { context } = setup(new Map(), false),
     read = (code) => vm.runInContext(code, context);
   for (const size of [6, 12]) {
@@ -113,8 +113,8 @@ test('默认 recent 与显式 full 在 6/12 人对局中按最近两轮筛选发
       'size=historyFixture.size;game=new Nightfall.Game(size).start();game.players.forEach((player,index)=>player.role=Nightfall.ROLES[size][index]);game.round=4;game.phase=\"voting\";game.speechHistory=Array.from({length:size*4},(_,i)=>({id:i%size,text:\"发言\"+(i+1),round:Math.floor(i/size)+1,pk:i%5===0}));game.logs=Array.from({length:17},(_,i)=>({text:\"事件\"+(i+1),round:Math.floor(i/size)+1,phase:\"voting\"}));profiles.forEach(profile=>profile.historyContext=\"recent\");',
     );
     const recent = JSON.parse(read('JSON.stringify(buildAgentContext(0,\"vote\"))'));
-    assert.equal(recent.speeches.length, size * 2);
-    assert.equal(recent.speeches[0].round, 3);
+    assert.equal(recent.speeches.length, size * 4);
+    assert.equal(recent.speeches[0].round, 1);
     assert.equal(recent.speeches.at(-1).round, 4);
     assert.equal(recent.publicEvents.length, 17);
     read('profiles[0].historyContext=\"full\"');
@@ -306,7 +306,7 @@ test('暂停允许当前请求完成，后续行动停止，继续后自动到�
             message: {
               content: JSON.stringify(
                 input.task === 'speech'
-                  ? { speech: '我会根据发言判断' }
+                  ? { speakerSeat: input.context.seat, speech: '我会根据发言判断' }
                   : { target: input.context.allowedTargets[0] ?? null },
               ),
             },
@@ -1095,7 +1095,7 @@ test('无效JSON、截断、空发言和非法技能结果关联请求日志并�
     },
     {
       task: 'speech',
-      content: '{"speech":"   "}',
+      content: '{"speakerSeat":9,"speech":"   "}',
       code: 'INVALID_AGENT_RESPONSE',
       rule: 'SPEECH_EMPTY',
     },
@@ -1137,8 +1137,11 @@ test('无效JSON、截断、空发言和非法技能结果关联请求日志并�
     await until(() => read('!!apiWaiting'));
     assert.equal(read('paused'), true);
     assert.equal(read('apiWaiting.code'), item.code);
-    assert.equal(calls.length, 1);
-    assert.equal(events.length, 1);
+    const attempts = item.task === 'speech' && item.code === 'INVALID_AGENT_RESPONSE' ? 2 : 1;
+    assert.equal(calls.length, attempts);
+    assert.equal(events.length, attempts);
+    for (let index = 0; index < attempts; index++)
+      assert.equal(events[index].requestId, calls[index].requestId);
     assert.equal(events[0].requestId, calls[0].requestId);
     assert.equal(events[0].code, item.code);
     if (item.rule) {
@@ -1209,7 +1212,7 @@ test('普通观战夜间隐藏持续等待的席位、请求编号和错误细�
   await pending;
 });
 
-test('多份行动 JSON 只暂停一次，安全诊断关联原请求且不自动补发', async (t) => {
+test('多份发言 JSON 纠正一次后暂停，安全诊断分别关联请求', async (t) => {
   const { context } = setup();
   const calls = [],
     events = [];
@@ -1228,8 +1231,8 @@ test('多份行动 JSON 只暂停一次，安全诊断关联原请求且不自�
   const pending = read('decision(8,"speech")');
   await until(() => read('!!apiWaiting'));
   assert.equal(read('paused'), true);
-  assert.equal(calls.length, 1);
-  assert.equal(events.length, 1);
+  assert.equal(calls.length, 2);
+  assert.equal(events.length, 2);
   assert.equal(events[0].requestId, calls[0].requestId);
   assert.equal(events[0].jsonIssue, 'MULTIPLE_JSON_VALUES');
   assert.equal(events[0].responseChars, content.length);
@@ -1239,7 +1242,7 @@ test('多份行动 JSON 只暂停一次，安全诊断关联原请求且不自�
   await pending;
 });
 
-test('服务端兼容纯文字发言后，当前行动正常完成且仅请求一次', async (t) => {
+test('服务端兼容纯文字缺少席位时纠正一次，完整结构恢复当前行动', async (t) => {
   const { context } = setup();
   const calls = [],
     events = [],
@@ -1260,7 +1263,12 @@ test('服务端兼容纯文字发言后，当前行动正常完成且仅请求�
           type: 'message',
           role: 'assistant',
           status: 'completed',
-          content: [{ type: 'output_text', text: speech }],
+          content: [
+            {
+              type: 'output_text',
+              text: calls.length === 1 ? speech : JSON.stringify({ speakerSeat: 1, speech }),
+            },
+          ],
         },
       ],
     };
@@ -1277,13 +1285,14 @@ test('服务端兼容纯文字发言后，当前行动正常完成且仅请求�
   assert.equal(read('apiWaiting'), null);
   assert.equal(read('paused'), false);
   assert.equal(read('profiles[0].connection'), 'ok');
-  assert.equal(calls.length, 1);
+  assert.equal(calls.length, 2);
   assert.equal(calls[0].action.task, 'speech');
   assert.equal(calls[0].action.seat, 1);
-  assert.equal(events.length, 0);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].validation.rule, 'SPEAKER_SEAT_REQUIRED');
 });
 
-test('已暂停的纯文字发言在服务端修复后可原地重试并恢复当前行动', async (t) => {
+test('纯文字连续失败后可手动重试，供应商补齐结构字段后恢复', async (t) => {
   const { context } = setup();
   const calls = [],
     events = [],
@@ -1305,7 +1314,7 @@ test('已暂停的纯文字发言在服务端修复后可原地重试并恢复�
           type: 'message',
           role: 'assistant',
           status: 'completed',
-          content: [{ type: 'output_text', text: speech }],
+          content: [{ type: 'output_text', text: JSON.stringify({ speakerSeat: 1, speech }) }],
         },
       ],
     };
@@ -1319,7 +1328,7 @@ test('已暂停的纯文字发言在服务端修复后可原地重试并恢复�
   const pending = read('decision(0,"speech")');
   await until(() => read('!!apiWaiting'));
   assert.equal(read('apiWaiting.id'), 0);
-  assert.equal(calls.length, 1);
+  assert.equal(calls.length, 2);
   assert.equal(events[0].jsonIssue, 'MISSING_JSON');
   repaired = true;
   read('handleAPIWaitCommand("retry-api");handleAPIWaitCommand("retry-api")');
@@ -1328,14 +1337,14 @@ test('已暂停的纯文字发言在服务端修复后可原地重试并恢复�
   assert.equal(read('apiWaiting'), null);
   assert.equal(read('paused'), false);
   assert.equal(read('JSON.stringify(game)'), before);
-  assert.equal(calls.length, 2);
-  assert.deepEqual(calls[0].action, calls[1].action);
-  assert.deepEqual(calls[0].messages, calls[1].messages);
-  assert.notEqual(calls[0].requestId, calls[1].requestId);
-  assert.equal(events.length, 1);
+  assert.equal(calls.length, 3);
+  assert.deepEqual(calls[0].action, calls[2].action);
+  assert.deepEqual(calls[0].messages, calls[2].messages);
+  assert.notEqual(calls[0].requestId, calls[2].requestId);
+  assert.equal(events.length, 2);
 });
 
-test('完整纯文字发言缺少 JSON 时准确暂停且不播放或自动重发', async (t) => {
+test('完整纯文字缺少 JSON 时纠正一次后暂停，草稿不进入播放', async (t) => {
   const { context } = setup();
   const calls = [],
     events = [],
@@ -1360,12 +1369,12 @@ test('完整纯文字发言缺少 JSON 时准确暂停且不播放或自动重�
   assert.match(read('apiWaiting.message'), /已返回文字.*缺少有效的行动 JSON 对象/);
   assert.equal(read('transcript.length'), 0);
   assert.equal(read('narration'), null);
-  assert.equal(calls.length, 1);
-  assert.equal(events.length, 1);
+  assert.equal(calls.length, 2);
+  assert.equal(events.length, 2);
   assert.equal(events[0].jsonIssue, 'MISSING_JSON');
   assert.doesNotMatch(JSON.stringify(events), /private complete speech|secret-test-key/);
   await new Promise(setImmediate);
-  assert.equal(calls.length, 1);
+  assert.equal(calls.length, 2);
   read('reset()');
   await pending;
 });
@@ -1378,7 +1387,7 @@ test('六与十二人普通及PK发言仅提前一位，完整采用前文后才
           { read, chat, playbacks } = h;
         const running = h.start();
         await until(() => chat.length === 1);
-        const text = '😀'.repeat(1450),
+        const text = '😀'.repeat(1400),
           finalText = '😀'.repeat(1400);
         chat[0].speech(text);
         await until(() => chat.length === 2 && playbacks.length === 1);
@@ -1513,8 +1522,12 @@ test('提前请求错误延后至对应席位暂停，普通继续不重发，�
       await until(() => chat.length === 1);
       chat[0].speech('完整播放本句');
       await until(() => chat.length === 2 && playbacks.length === 1);
-      if (invalid) chat[1].speech(' ');
-      else chat[1].fail();
+      if (invalid) {
+        chat[1].speech(' ');
+        await until(() => chat.length === 3);
+        chat[2].speech(' ');
+      } else chat[1].fail();
+      const failedIndex = invalid ? 2 : 1;
       await until(() => read('preparedSpeech.status') === 'failed');
       assert.equal(read('paused'), false);
       assert.equal(read('apiWaiting'), null);
@@ -1523,25 +1536,25 @@ test('提前请求错误延后至对应席位暂停，普通继续不重发，�
       playbacks[0].finish();
       await until(() => read('!!apiWaiting'));
       assert.equal(read('apiWaiting.id'), 1);
-      assert.equal(read('apiWaiting.requestId'), chat[1].body.requestId);
+      assert.equal(read('apiWaiting.requestId'), chat[failedIndex].body.requestId);
       assert.equal(read('paused'), true);
       assert.equal(playbacks.length, 1);
       read('togglePause()');
       await new Promise(setImmediate);
-      assert.equal(chat.length, 2);
+      assert.equal(chat.length, failedIndex + 1);
       read('retryAPI();retryAPI()');
-      await until(() => chat.length === 3);
+      await until(() => chat.length === failedIndex + 2);
       assert.equal(
-        JSON.parse(chat[2].body.messages.at(-1).content).context.speeches.at(-1).text,
+        JSON.parse(chat[failedIndex + 1].body.messages.at(-1).content).context.speeches.at(-1).text,
         '完整播放本句',
       );
-      assert.notEqual(chat[2].body.requestId, chat[1].body.requestId);
-      chat[2].speech('手动重试成功');
+      assert.notEqual(chat[failedIndex + 1].body.requestId, chat[failedIndex].body.requestId);
+      chat[failedIndex + 1].speech('手动重试成功');
       await until(() => playbacks.length === 2);
       playbacks[1].finish();
       await running;
       assert.equal(read('game.speechHistory.length'), 2);
-      assert.equal(chat.length, 3);
+      assert.equal(chat.length, failedIndex + 2);
     });
 });
 
@@ -1638,8 +1651,20 @@ test('行动诊断区分字段、座位和技能约束，六人与十二人都�
     read = (code) => vm.runInContext(code, context);
   const cases = [
     { task: 'speech', reply: [], rule: 'ACTION_OBJECT_REQUIRED', field: 'action', type: 'array' },
-    { task: 'speech', reply: {}, rule: 'SPEECH_REQUIRED', field: 'speech', type: 'missing' },
-    { task: 'speech', reply: { speech: 12 }, rule: 'SPEECH_TYPE', field: 'speech', type: 'number' },
+    {
+      task: 'speech',
+      reply: { speakerSeat: 1 },
+      rule: 'SPEECH_REQUIRED',
+      field: 'speech',
+      type: 'missing',
+    },
+    {
+      task: 'speech',
+      reply: { speakerSeat: 1, speech: 12 },
+      rule: 'SPEECH_TYPE',
+      field: 'speech',
+      type: 'number',
+    },
     { task: 'vote', reply: {}, rule: 'TARGET_REQUIRED', field: 'target', type: 'missing' },
     {
       task: 'vote',
@@ -1959,4 +1984,122 @@ test('猎人公开结果贯通观战、导出与枪声，旧公告兼容且放�
   context.abandonedHunterEvent = abandoned;
   await read('animateEvent(abandonedHunterEvent,epoch)');
   assert.deepEqual(sounds, ['hunter', 'hunter']);
+});
+
+test('6/12人实际请求在夜间、发言、PK、遗言、投票和猎人行动均携带全部授权历史', async (t) => {
+  for (const count of [6, 12]) {
+    const { context } = setup(new Map(), false);
+    const read = (code) => vm.runInContext(code, context);
+    t.after(() => read('reset()'));
+    read(
+      'reset(' +
+        count +
+        ');game.start();game.players.forEach((p,i)=>p.role=Nightfall.ROLES[size][i]);game.round=15;profiles[0].control="api";profiles[0].endpoint="https://example.test/v1";profiles[0].model="history-test";profiles[0].historyContext="recent";game.speechHistory=Array.from({length:150},(_,i)=>({id:i%size,text:"发言"+i,round:Math.floor(i/12)+1,pk:i%5===0,lastWords:i===2}));game.logs=Array.from({length:30},(_,i)=>({text:"公开事件"+i,round:i+1,phase:"voting"}));game.logs.push({text:"其他人的秘密",private:true});game.voteHistory=Array.from({length:14},(_,i)=>({round:i+1,stage:i%2?"pk":"initial",ballots:[{seat:1,eligible:true,target:null}],pkCandidates:[],result:"no-exile",eliminated:null}));game.rememberPrivate(0,"wolf-choice",{target:2},"initial");game.rememberPrivate(1,"private-other",{secret:"其他人的秘密"})',
+    );
+    const sent = [];
+    context.fetch = async (url, options) => {
+      if (url === '/api/agent-events') return { ok: true };
+      sent.push(JSON.parse(options.body));
+      return {
+        ok: true,
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({ speakerSeat: 1, speech: '完整发言', target: null }),
+              },
+            },
+          ],
+        }),
+      };
+    };
+    for (const action of [
+      { task: 'night', phase: 'night' },
+      { task: 'speech', phase: 'discussion' },
+      { task: 'speech', phase: 'voting', pk: [0, 1] },
+      { task: 'speech', phase: 'lastWords' },
+      { task: 'vote', phase: 'voting' },
+      { task: 'hunter', phase: 'hunter' },
+    ]) {
+      context.historyAction = action;
+      read('game.phase=historyAction.phase;game.pk=historyAction.pk||null');
+      await read('decision(0,historyAction.task)');
+      const input = JSON.parse(sent.at(-1).messages.at(-1).content).context;
+      assert.equal(input.speeches.length, 150);
+      assert.equal(input.speeches[0].round, 1);
+      assert.equal(input.speeches[2].lastWords, true);
+      assert.equal(input.publicEvents.length, 30);
+      assert.equal(input.voteHistory.length, 14);
+      assert.equal(input.voteHistory[0].round, 1);
+      assert.equal(input.privateHistory.length, 1);
+      assert.equal(input.privateHistory[0].type, 'wolf-choice');
+      assert.doesNotMatch(JSON.stringify(input), /其他人的秘密|private-other/);
+      assert.ok(input.players.every((p) => !('role' in p)));
+    }
+    assert.equal(sent.length, 6);
+  }
+});
+
+test('普通、PK和遗言超1400字符暂停，重试前不落库、不播放、不准备后位', async (t) => {
+  for (const mode of ['speech', 'pk', 'lastWords'])
+    await t.test(mode, async (t) => {
+      const h = speechPipeline(t, { actors: [0, 1], pk: mode === 'pk' });
+      const { read, chat, events, playbacks } = h;
+      if (mode === 'lastWords') read('game.phase="lastWords";game.lastWordsQueue=[0,1]');
+      const running = h.start();
+      await until(() => chat.length === 1);
+      chat[0].speech('🧛'.repeat(1401));
+      await until(() => chat.length === 2);
+      chat[1].speech('🧛'.repeat(1401));
+      await until(() => read('!!apiWaiting'));
+      assert.equal(read('apiWaiting.code'), 'SPEECH_TOO_LONG');
+      assert.match(read('apiWaiting.message'), /1401.*1400/);
+      assert.equal(read('paused'), true);
+      assert.equal(read('game.speechHistory.length'), 0);
+      assert.equal(read('transcript.length'), 0);
+      assert.equal(read('preparedSpeech'), null);
+      assert.equal(playbacks.length, 0);
+      assert.equal(chat.length, 2);
+      if (mode === 'lastWords') assert.equal(read('JSON.stringify(game.lastWordsQueue)'), '[0,1]');
+      assert.equal(events[0].code, 'SPEECH_TOO_LONG');
+      assert.equal(events[0].validation.actualLength, 1401);
+      assert.equal(events[0].validation.maxLength, 1400);
+      read('togglePause()');
+      await new Promise(setImmediate);
+      assert.equal(chat.length, 2);
+      read('retryAPI();retryAPI()');
+      await until(() => chat.length === 3);
+      assert.deepEqual(chat[2].body.messages, chat[0].body.messages);
+      chat[2].speech('🧛'.repeat(1400));
+      await until(() => chat.length === 4 && playbacks.length === 1);
+      assert.equal(Array.from(playbacks[0].text).length, 1400);
+      assert.equal(read('game.speechHistory.length'), 1);
+      chat[3].speech('第二位完整发言');
+      playbacks[0].finish();
+      await until(() => playbacks.length === 2);
+      playbacks[1].finish();
+      await running;
+      assert.equal(read('game.speechHistory.length'), 2);
+      assert.equal(read('transcript.length'), 2);
+    });
+});
+
+test('Unicode发言1399与1400字符原样接受，1401字符返回可诊断错误', () => {
+  const { context } = setup();
+  const read = (code) => vm.runInContext(code, context);
+  for (const length of [1399, 1400]) {
+    context.lengthBoundary = '🧛'.repeat(length);
+    const result = read(
+      'validateAgentDecision(8,"speech",JSON.stringify({speakerSeat:9,speech:lengthBoundary}),buildAgentContext(8,"speech"))',
+    );
+    assert.equal(result.speech, context.lengthBoundary);
+  }
+  context.lengthBoundary = '🧛'.repeat(1401);
+  assert.throws(
+    () =>
+      read(
+        'validateAgentDecision(8,"speech",JSON.stringify({speakerSeat:9,speech:lengthBoundary}),buildAgentContext(8,"speech"))',
+      ),
+    { code: 'SPEECH_TOO_LONG' },
+  );
 });

@@ -90,6 +90,7 @@ function createVideoJobs({
   media = mediaTools,
   pollMs = 5000,
   maxWaitMs = 15 * 60 * 1000,
+  clock = Date.now,
   requestTimeoutMs = 45000,
   allowLocalMedia = false,
 } = {}) {
@@ -678,10 +679,10 @@ function createVideoJobs({
           scene.status = 'pending';
           await save(j);
         }
-        const queryStarted = Date.now();
+        const queryStarted = clock();
         for (;;) {
           if (signal.aborted) return;
-          if (Date.now() - queryStarted > maxWaitMs) {
+          if (clock() - queryStarted > maxWaitMs) {
             j.status = 'paused';
             j.message =
               '当前镜头本次查询已达等待上限，任务编号已保存。稍后继续查询，不会重新计费提交。';

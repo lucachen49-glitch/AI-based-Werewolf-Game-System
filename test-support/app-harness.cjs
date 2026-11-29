@@ -369,12 +369,12 @@ function speechPipeline(
         body,
         signal: options.signal,
         reply,
-        speech: (text) =>
+        speech: (text, speakerSeat = body.action.seat) =>
           reply({
             ok: true,
             status: 200,
             json: async () => ({
-              choices: [{ message: { content: JSON.stringify({ speech: text }) } }],
+              choices: [{ message: { content: JSON.stringify({ speakerSeat, speech: text }) } }],
             }),
           }),
         fail: (code = 'UPSTREAM_ERROR', message = '模拟接口失败') =>

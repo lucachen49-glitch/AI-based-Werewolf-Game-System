@@ -29,10 +29,50 @@ const validationRules = {
     expected: 'non_empty_string',
     reason: 'speech 发言为空或仅有空白',
   },
+  SPEECH_TOO_LONG: {
+    field: 'speech',
+    expected: 'at_most_1400_unicode_characters',
+    reason: '发言超过 1400 个 Unicode 字符',
+  },
   SPEECH_SEAT_MISMATCH: {
     field: 'speech',
     expected: 'current_speaker_seat',
-    reason: '发言开头自报座号与当前席位不符',
+    reason: '发言自报座号与当前席位不符',
+  },
+  SPEAKER_SEAT_REQUIRED: {
+    field: 'speakerSeat',
+    expected: 'current_speaker_seat',
+    reason: '缺少 speakerSeat 字段',
+  },
+  SPEAKER_SEAT_TYPE: {
+    field: 'speakerSeat',
+    expected: 'integer_seat',
+    reason: 'speakerSeat 必须是整数',
+  },
+  SPEAKER_SEAT_RANGE: {
+    field: 'speakerSeat',
+    expected: 'seat_in_room',
+    reason: 'speakerSeat 超出本房间范围',
+  },
+  SPEAKER_SEAT_MISMATCH: {
+    field: 'speakerSeat',
+    expected: 'current_speaker_seat',
+    reason: 'speakerSeat 与请求席位不符',
+  },
+  SPEECH_PRIVATE_SOURCE: {
+    field: 'speech',
+    expected: 'visible_system_notification',
+    reason: '系统私有通知来源与可见记录不符',
+  },
+  SPEECH_CHRONOLOGY: {
+    field: 'speech',
+    expected: 'recorded_speech_order',
+    reason: '引用的后续回应与实际发言顺序不符',
+  },
+  SPEECH_REMAINING_TURNS: {
+    field: 'speech',
+    expected: 'actual_remaining_speakers',
+    reason: '末位仍声称等待本批后续发言再决定',
   },
   TARGET_REQUIRED: { field: 'target', expected: 'seat_or_null', reason: '缺少 target 目标字段' },
   TARGET_TYPE: {
@@ -155,10 +195,46 @@ function safeValidation(input) {
   if (input.roomSize === 6 || input.roomSize === 12) result.roomSize = input.roomSize;
   if (input.fieldTypes && typeof input.fieldTypes === 'object') {
     result.fieldTypes = {};
-    for (const field of ['target', 'save', 'poison', 'speech']) {
+    for (const field of ['target', 'save', 'poison', 'speech', 'speakerSeat']) {
       if (validationTypes.has(input.fieldTypes[field]))
         result.fieldTypes[field] = input.fieldTypes[field];
     }
+  }
+  if (input.rule === 'SPEECH_TOO_LONG') {
+    for (const field of ['actualLength', 'maxLength'])
+      if (Number.isSafeInteger(input[field]) && input[field] >= 0) result[field] = input[field];
+  }
+  if (rule.field === 'speakerSeat') {
+    if (
+      Number.isInteger(input.expectedSeat) &&
+      input.expectedSeat >= 1 &&
+      input.expectedSeat <= (result.roomSize || 12)
+    )
+      result.expectedSeat = input.expectedSeat;
+    if (Number.isSafeInteger(input.actualSeat)) result.actualSeat = input.actualSeat;
+  }
+  if (Array.isArray(input.issues) && rule.field === 'speech') {
+    const speechRules = new Set([
+      'SPEECH_SEAT_MISMATCH',
+      'SPEECH_PRIVATE_SOURCE',
+      'SPEECH_CHRONOLOGY',
+      'SPEECH_REMAINING_TURNS',
+    ]);
+    result.issues = input.issues
+      .slice(0, 4)
+      .filter((issue) => issue && speechRules.has(issue.rule))
+      .map((issue) => {
+        const detail = { rule: issue.rule };
+        if (Number.isSafeInteger(issue.round) && issue.round >= 1) detail.round = issue.round;
+        if (['discussion', 'pk', 'lastWords'].includes(issue.stage)) detail.stage = issue.stage;
+        if (Array.isArray(issue.relatedSeats))
+          detail.relatedSeats = issue.relatedSeats
+            .slice(0, 2)
+            .filter(
+              (seat) => Number.isInteger(seat) && seat >= 1 && seat <= (result.roomSize || 12),
+            );
+        return detail;
+      });
   }
   if (rule.field === 'target' || rule.field === 'poison') {
     for (const field of ['isInteger', 'inSeatRange', 'targetAllowed']) {
@@ -212,7 +288,7 @@ function safeEntry(entry) {
   }
   if (
     result.event === 'validation_failed' &&
-    ['INVALID_ACTION', 'INVALID_AGENT_RESPONSE'].includes(result.code)
+    ['INVALID_ACTION', 'INVALID_AGENT_RESPONSE', 'SPEECH_TOO_LONG'].includes(result.code)
   ) {
     const validation = safeValidation(entry.validation);
     if (validation) result.validation = validation;

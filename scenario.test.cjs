@@ -356,25 +356,25 @@ test('旁白失败不提交收费任务，合成失败后复用全部画面并�
 });
 
 test('查询等待上限属于各个镜头，整项任务超出窗口仍能顺序完成', async (t) => {
-  let id = 0;
+  let id = 0,
+    elapsed = 0;
   const queried = new Set();
   const f = await fixture(t, {
-    jobOptions: { maxWaitMs: 100, pollMs: 1 },
+    jobOptions: { maxWaitMs: 100, pollMs: 1, clock: () => elapsed },
     handler: async (url, init) => {
       if (init.method === 'POST') return Response.json({ request_id: 'scene-' + ++id });
       if (url.startsWith('https://cdn.test')) return new Response(Buffer.alloc(100));
       if (!queried.has(url)) {
         queried.add(url);
-        await new Promise((r) => setTimeout(r, 55));
+        elapsed += 55;
         return Response.json({ status: 'processing' });
       }
       return Response.json({ status: 'done', video: { url: 'https://cdn.test/clip' } });
     },
   });
-  const start = Date.now(),
-    j = await f.jobs.create({ storyId: f.story.id, version: 1 });
+  const j = await f.jobs.create({ storyId: f.story.id, version: 1 });
   await eventually(async () => (await f.jobs.get(j.id)).status === 'ready');
-  assert.ok(Date.now() - start > 100);
+  assert.equal(elapsed, 165);
   assert.equal(f.seen.filter((r) => r.init.method === 'POST').length, 3);
 });
 

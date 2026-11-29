@@ -177,7 +177,7 @@ function renderSidebar() {
 function renderStatus() {
   const remote = profiles.slice(0, size).filter((p) => p.control === 'api').length;
   const phase = publicSettlement() ? 'settlement' : game.phase;
-  const visiblePause = paused && !(publicSettlement() && apiWaiting?.task === 'hunter');
+  const visiblePause = paused;
   $('phaseName').textContent = phaseLabels[phase];
   $('phaseCard').className = 'phase-card ' + phase;
   // eslint-disable-next-line no-unsanitized/property -- Values are escaped or come from local render helpers that escape dynamic content.
@@ -229,7 +229,11 @@ function renderStatus() {
         : stalemateRound !== null
           ? '连续 ' + game.noEliminationRounds + ' 轮无人出局 · 选择继续或结束'
           : publicSettlement()
-            ? '正在结算出局情况'
+            ? apiWaiting
+              ? '结算已暂停 · 请重试当前行动'
+              : agentPending
+                ? '正在结算 · 等待接口返回'
+                : '正在结算出局情况'
             : visiblePause
               ? '已暂停 · 等待继续'
               : activeSeat === null
@@ -547,9 +551,7 @@ function renderAction() {
   const preparation = preparedSpeech && !preparedSpeech.active ? preparedSpeech : null;
   const voting = voteBatchStatus();
   const secretNightBatch = voting?.batch.kind === 'night';
-  const currentAPI = publicSettlement()
-    ? null
-    : voting?.batch || apiWaiting || agentPending || preparation?.attempt;
+  const currentAPI = voting?.batch || apiWaiting || agentPending || preparation?.attempt;
   let apiTitle = title,
     apiDetail = '';
   if (voting) {
@@ -648,13 +650,19 @@ function renderAction() {
           : currentAPI.id + 1 + ' 号 · 正在等待接口返回';
       detail = apiWaiting
         ? (hidden
-            ? '夜间行动遇到接口问题，请检查配置并手动重试。'
+            ? publicSettlement()
+              ? '结算遇到接口问题，请检查配置并手动重试。'
+              : '夜间行动遇到接口问题，请检查配置并手动重试。'
             : (spectatorPrefs.perspective === 'god' ? currentAPI.message : '当前行动需要重试。') +
               ' 本次用时 ' +
               elapsed +
               ' 秒。') + ' 点击“重试当前行动”后重新请求。'
         : (hidden
-            ? '夜间秘密行动正在等待接口返回，已等待 ' + elapsed + ' 秒。'
+            ? (publicSettlement()
+                ? '结算正在等待接口返回，已等待 '
+                : '夜间秘密行动正在等待接口返回，已等待 ') +
+              elapsed +
+              ' 秒。'
             : '当前行动正在等待接口返回，已等待 ' + elapsed + ' 秒。') +
           (paused ? ' 对局已暂停，返回结果会保留至继续对局。' : '');
       if (spectatorPrefs.perspective === 'god')
@@ -793,7 +801,7 @@ function renderAgents() {
     .slice(0, size)
     .map(
       (p, i) =>
-        `<article class="agent-card" data-agent-card="${i}" data-connection="${connectionInfo(p).state}"><div class="agent-head"><div class="agent-avatar">${avatarHTML(p)}</div><div><h3>${esc(p.name)}</h3><span class="agent-meta">${i + 1} 号位 · 独立人格 · 自动行动</span></div></div>${connectionBadge(p)}<p class="personality-preview">${esc(p.personality)}</p>${p.control === 'api' && p.connection === 'error' && p.connectionError ? `<p class="agent-error">${esc(p.connectionError)}${!p.key ? '；此席位未填写密钥，请补填并保存。' : ''}</p>` : ''}<div class="agent-fields"><div class="agent-field"><span>模型</span><strong>${esc(p.control === 'local' ? '规则模拟引擎' : p.model || '未填写')}</strong></div><div class="agent-field"><span>接口</span><strong>${esc(p.control === 'local' ? '无需网络' : p.endpoint || '未填写')}</strong></div></div>${p.control === 'api' ? `<p class="agent-reasoning">API 协议 · Responses</p><p class="agent-reasoning">推理强度 · ${{ medium: '中（medium）', high: '高（high）', xhigh: '超高（xhigh）' }[NightfallAgentRequest.normalizeReasoningEffort(p.reasoningEffort)]}</p><p class="agent-reasoning">历史上下文 · ${p.historyContext === 'full' ? '完整历史' : '最近两轮发言'}</p>` : ''}<p class="agent-voice">♫ ${esc(Voices.label(seatVoice(p, i), i))} · ${esc(Voices.styles[Voices.settings(seatVoice(p, i), i).voiceStyle].name)}</p><div class="agent-foot"><button class="avatar-edit" data-agent="${i}">✎ 形象与人格</button><button class="config-btn" data-agent="${i}">配置 Agent / 声音 →</button></div></article>`,
+        `<article class="agent-card" data-agent-card="${i}" data-connection="${connectionInfo(p).state}"><div class="agent-head"><div class="agent-avatar">${avatarHTML(p)}</div><div><h3>${esc(p.name)}</h3><span class="agent-meta">${i + 1} 号位 · 独立人格 · 自动行动</span></div></div>${connectionBadge(p)}<p class="personality-preview">${esc(p.personality)}</p>${p.control === 'api' && p.connection === 'error' && p.connectionError ? `<p class="agent-error">${esc(p.connectionError)}${!p.key ? '；此席位未填写密钥，请补填并保存。' : ''}</p>` : ''}<div class="agent-fields"><div class="agent-field"><span>模型</span><strong>${esc(p.control === 'local' ? '规则模拟引擎' : p.model || '未填写')}</strong></div><div class="agent-field"><span>接口</span><strong>${esc(p.control === 'local' ? '无需网络' : p.endpoint || '未填写')}</strong></div></div>${p.control === 'api' ? `<p class="agent-reasoning">API 协议 · Responses</p><p class="agent-reasoning">推理强度 · ${{ medium: '中（medium）', high: '高（high）', xhigh: '超高（xhigh）' }[NightfallAgentRequest.normalizeReasoningEffort(p.reasoningEffort)]}</p><p class="agent-reasoning">历史上下文 · 完整历史</p>` : ''}<p class="agent-voice">♫ ${esc(Voices.label(seatVoice(p, i), i))} · ${esc(Voices.styles[Voices.settings(seatVoice(p, i), i).voiceStyle].name)}</p><div class="agent-foot"><button class="avatar-edit" data-agent="${i}">✎ 形象与人格</button><button class="config-btn" data-agent="${i}">配置 Agent / 声音 →</button></div></article>`,
     )
     .join('');
 }

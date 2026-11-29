@@ -369,7 +369,7 @@ test('纯文字发言兼容处理仅采用完整最终答案，拒绝截断、�
     assert.throws(() => Agent.gameResponse(value, { actionTask: 'speech' }), { code });
 });
 
-test('发言请求通过 Responses 结构化输出约束 speech 字段', () => {
+test('发言请求通过 Responses 结构化输出约束 speakerSeat 与 speech 字段', () => {
   const options = {
     model: 'test-model',
     messages: [{ role: 'user', content: '本轮发言' }],
@@ -383,8 +383,11 @@ test('发言请求通过 Responses 结构化输出约束 speech 字段', () => {
       strict: true,
       schema: {
         type: 'object',
-        properties: { speech: { type: 'string' } },
-        required: ['speech'],
+        properties: {
+          speakerSeat: { type: 'integer', minimum: 1, maximum: 12 },
+          speech: { type: 'string' },
+        },
+        required: ['speakerSeat', 'speech'],
         additionalProperties: false,
       },
     },

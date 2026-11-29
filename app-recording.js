@@ -624,12 +624,7 @@ function closeRulesIntro() {
 }
 
 function speechConfigSignature(profile) {
-  return JSON.stringify([
-    connectionSignature(profile),
-    profile.name,
-    profile.personality,
-    profile.historyContext,
-  ]);
+  return JSON.stringify([connectionSignature(profile), profile.name, profile.personality]);
 }
 
 function speechSequenceCurrent(sequence) {
@@ -729,7 +724,7 @@ async function aiSpeeches(pkOnly = false, token = epoch, prepareVote = false) {
         prepared,
       );
       if (result === null || !speechSequenceCurrent(sequence)) return;
-      const text = limitSpeech(String(result.speech || '本轮我还需要更多信息。'));
+      const text = String(result.speech || '本轮我还需要更多信息。');
       if (lastWords) game.addLastWord(p.id, text);
       else if (pkOnly) game.recordSpeech(p.id, text);
       else game.addSpeech(p.id, text);

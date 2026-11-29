@@ -778,10 +778,9 @@ test('夜间分步顺序来自规则校验，行动展示前不结算死亡，�
         /守护|毒药|查验|选择袭击/,
       );
     }
-    assert.doesNotMatch(
-      vm.runInContext('JSON.stringify(game.context(8))', context),
-      /private|godText|最终存亡|守护目标/,
-    );
+    const villagerContext = JSON.parse(vm.runInContext('JSON.stringify(game.context(8))', context));
+    assert.deepEqual(villagerContext.privateHistory, []);
+    assert.doesNotMatch(JSON.stringify(villagerContext), /"private"|godText|最终存亡|守护目标/);
   }
 });
 

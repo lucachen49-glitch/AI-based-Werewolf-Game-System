@@ -86,7 +86,9 @@ test('Agent 不接收剧本秘密且上下文缓存，角色名临时替换；12
       return {
         ok: true,
         json: async () => ({
-          choices: [{ message: { content: '{"speech":"我是来客1，先听听大家的判断。"}' } }],
+          choices: [
+            { message: { content: '{"speakerSeat":1,"speech":"我是来客1，先听听大家的判断。"}' } },
+          ],
         }),
       };
     }

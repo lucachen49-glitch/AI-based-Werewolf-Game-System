@@ -29,7 +29,6 @@ function buildProfiles(saved) {
     const stored = source[i] && typeof source[i] === 'object' ? source[i] : {};
     const rememberKey = stored.rememberKey !== false;
     const reasoningEffort = NightfallAgentRequest.normalizeReasoningEffort(stored.reasoningEffort);
-    const historyContext = stored.historyContext === 'full' ? 'full' : 'recent';
     return {
       name: NAMES[i],
       avatar: AVATARS[i],
@@ -39,13 +38,13 @@ function buildProfiles(saved) {
       personality: PERSONALITIES[i % 6],
       ...stored,
       reasoningEffort,
-      historyContext,
       profileSeat: i + 1,
       hasKey: !!stored.hasKey,
       hasVoiceKey: !!stored.hasVoiceKey,
       keyRevision: stored.keyRevision || 0,
       voiceKeyRevision: stored.voiceKeyRevision || 0,
       ...Voices.settings(stored, i),
+      historyContext: 'full',
       avatar: Avatar.normalize(stored.avatar, i),
       voiceMatch: Manor.voiceMatchMode(stored, i, Voices.defaults(i)),
       manorPortrait: Manor.normalize(stored.manorPortrait, i),
@@ -77,6 +76,7 @@ function agentConfigServiceAvailable() {
 function serializedProfilesFor(value, { includeSecrets = true } = {}) {
   return value.map(({ key, voiceKey, connection, connectionError, ...p }) => ({
     ...p,
+    historyContext: 'full',
     ...(includeSecrets && p.rememberKey && key ? { key } : {}),
     ...(p.rememberKey === false ? { clearKey: true } : {}),
     ...(includeSecrets && p.rememberVoiceKey !== false && voiceKey ? { voiceKey } : {}),
@@ -96,6 +96,7 @@ function localProfileCopy(data, migrated = false) {
     const old = legacy?.[i];
     return {
       ...rest,
+      historyContext: 'full',
       ...(old?.key &&
       p.rememberKey !== false &&
       !p.clearKey &&
@@ -332,7 +333,6 @@ function openAgent(id) {
   $('reasoningEffortInput').value = NightfallAgentRequest.normalizeReasoningEffort(
     p.reasoningEffort,
   );
-  $('historyContextInput').value = p.historyContext === 'full' ? 'full' : 'recent';
   $('keyInput').value = p.key;
   $('keyInput').placeholder = p.hasKey ? '已由本机加密保存，留空继续使用' : '输入 API 密钥';
   $('rememberKeyInput').checked = p.rememberKey;
@@ -408,7 +408,7 @@ function modalProfile() {
     reasoningEffort: NightfallAgentRequest.normalizeReasoningEffort(
       $('reasoningEffortInput').value,
     ),
-    historyContext: $('historyContextInput').value === 'full' ? 'full' : 'recent',
+    historyContext: 'full',
     key: $('keyInput').value.trim(),
     rememberKey: $('rememberKeyInput').checked,
     personality: $('personalityInput').value.trim() || PERSONALITIES[selectedAgent % 6],

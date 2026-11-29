@@ -81,8 +81,11 @@
           strict: true,
           schema: {
             type: 'object',
-            properties: { speech: { type: 'string' } },
-            required: ['speech'],
+            properties: {
+              speakerSeat: { type: 'integer', minimum: 1, maximum: 12 },
+              speech: { type: 'string' },
+            },
+            required: ['speakerSeat', 'speech'],
             additionalProperties: false,
           },
         },

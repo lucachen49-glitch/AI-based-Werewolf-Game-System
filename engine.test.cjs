@@ -234,12 +234,24 @@ test('投票上下文可带入超过120条的完整公开发言并保留轮次�
       round: Math.floor(i / 12) + 1,
       pk: i === 123,
     });
-  assert.equal(g.context(0).speeches.length, 120);
+  assert.equal(g.context(0).speeches.length, 125);
   const vote = g.context(0, [], { includeAllSpeeches: true });
   assert.equal(vote.speeches.length, 125);
-  assert.deepEqual(vote.speeches[0], { seat: 1, text: '发言1', round: 1, pk: false });
-  assert.deepEqual(vote.speeches.at(-2), { seat: 4, text: '发言124', round: 11, pk: true });
-  assert.deepEqual(vote.speeches.at(-1), { seat: 5, text: '发言125', round: 11, pk: false });
+  assert.deepEqual(vote.speeches[0], { sequence: 1, seat: 1, text: '发言1', round: 1, pk: false });
+  assert.deepEqual(vote.speeches.at(-2), {
+    sequence: 124,
+    seat: 4,
+    text: '发言124',
+    round: 11,
+    pk: true,
+  });
+  assert.deepEqual(vote.speeches.at(-1), {
+    sequence: 125,
+    seat: 5,
+    text: '发言125',
+    round: 11,
+    pk: false,
+  });
   for (let i = 0; i < 25; i++)
     g.logs.push({ text: `公开事件${i + 1}`, round: Math.floor(i / 6) + 1, phase: 'voting' });
   const night = g.context(0, [], { includeAllSpeeches: true, includeAllPublicEvents: true });
@@ -247,7 +259,7 @@ test('投票上下文可带入超过120条的完整公开发言并保留轮次�
   assert.equal(night.publicEvents.length, 26);
   assert.deepEqual(night.publicEvents.at(-1), { round: 5, phase: 'voting', text: '公开事件25' });
 });
-test('recent 上下文只保留最近两轮发言，full 保留全部，6/12 人公开事件始终完整', () => {
+test('旧 recent/full 参数均提供完整发言和公开事件，兼容6/12人对局', () => {
   for (const size of [6, 12]) {
     const g = fixed(size);
     g.round = 4;
@@ -264,8 +276,8 @@ test('recent 上下文只保留最近两轮发言，full 保留全部，6/12 人
     }));
     const recent = g.context(0, [], { recentSpeechRounds: 2, includeAllPublicEvents: true });
     const full = g.context(0, [], { includeAllSpeeches: true, includeAllPublicEvents: true });
-    assert.equal(recent.speeches.length, size * 2);
-    assert.equal(recent.speeches[0].round, 3);
+    assert.equal(recent.speeches.length, size * 4);
+    assert.equal(recent.speeches[0].round, 1);
     assert.equal(recent.speeches.at(-1).round, 4);
     assert.equal(full.speeches.length, size * 4);
     assert.equal(recent.publicEvents.length, 19);
@@ -273,18 +285,27 @@ test('recent 上下文只保留最近两轮发言，full 保留全部，6/12 人
   }
 });
 
-test('普通与PK发言记录、Agent上下文统一截断到1400个Unicode字符', () => {
-  const g = fixed();
-  g.phase = 'discussion';
-  const long = '狼人🧛'.repeat(500);
-  g.addSpeech(0, long);
-  assert.equal(Array.from(g.speeches[0].text).length, 1400);
-  assert.equal(g.speechHistory[0].text, g.speeches[0].text);
-  assert.equal(g.context(1).speeches[0].text, g.speeches[0].text);
-  g.pk = [0, 1];
-  g.recordSpeech(1, long);
-  assert.equal(Array.from(g.speeches[0].text).length, 1400);
-  assert.equal(g.speechHistory[1].text, g.speeches[0].text);
+test('普通、PK和遗言接受完整1400字符，超限校验先于任何状态变更', () => {
+  for (const task of ['speech', 'pk', 'lastWords']) {
+    const g = fixed();
+    g.phase = task === 'lastWords' ? 'lastWords' : 'discussion';
+    if (task === 'pk') g.pk = [0, 1];
+    if (task === 'lastWords') g.lastWordsQueue = [0, 1];
+    const add = (text) => (task === 'lastWords' ? g.addLastWord(0, text) : g.addSpeech(0, text));
+    const before = JSON.stringify(g);
+    assert.throws(() => add('🧛'.repeat(1401)), {
+      code: 'SPEECH_TOO_LONG',
+      actualLength: 1401,
+      maxLength: 1400,
+    });
+    assert.equal(JSON.stringify(g), before);
+    const valid = '🧛'.repeat(1400);
+    add(valid);
+    assert.equal(g.speechHistory[0].text, valid);
+    assert.equal(g.context(1).speeches[0].text, valid);
+    assert.equal(g.speechHistory[0].pk, task === 'pk');
+    if (task === 'lastWords') assert.deepEqual(g.lastWordsQueue, [1]);
+  }
 });
 
 test('API 目标统一使用1起始座位号，守卫信息只对自己可见', () => {
@@ -443,7 +464,7 @@ test('公开结构化票型按日保留首投与复投，区分弃票和无资�
   g.openVoting();
   assert.deepEqual(
     history().map(({ round }) => round),
-    [2],
+    [1, 2],
   );
   assert.deepEqual(history()[0].ballots[0], { seat: 1, eligible: true, target: null });
 
@@ -460,7 +481,7 @@ test('公开结构化票型按日保留首投与复投，区分弃票和无资�
   );
 
   g.resolveVotes({ 1: 3, 2: 11, 3: 11, 5: 3, 7: 11, 8: 11, 9: 3, 11: 3 });
-  const [, runoff] = history();
+  const runoff = history().at(-1);
   assert.equal(runoff.stage, 'pk');
   assert.equal(runoff.result, 'no-exile');
   assert.equal(runoff.eliminated, null);
@@ -475,7 +496,7 @@ test('公开结构化票型按日保留首投与复投，区分弃票和无资�
   );
   assert.deepEqual(
     history().map(({ round }) => round),
-    [3, 3],
+    [1, 2, 3, 3],
   );
   runoff.ballots[2].eligible = true;
   assert.equal(history().at(-1).ballots[2].eligible, false);
@@ -700,7 +721,7 @@ test('狼人记得被守住的刀口，私有历史独立于公开事件窗口',
     g.resolveNight({}, null);
   }
   const view = g.context(0);
-  assert.equal(view.publicEvents.length, 16);
+  assert.equal(view.publicEvents.length, g.logs.filter((event) => !event.private).length);
   assert.equal(view.wolfAttackHistory.length, 20);
   assert.deepEqual(view.wolfAttackHistory[0], { round: 1, target: 9 });
   assert.deepEqual(view.wolfAttackHistory.at(-1), { round: 20, target: null });
@@ -736,4 +757,91 @@ test('双死后公开猎人开枪者与目标，其他夜死身份及原因保�
     views.push(view.publicEvents);
   }
   assert.notDeepEqual(views[0], views[1]);
+});
+
+test('私有记忆隔离席位、深拷贝、同轮幂等，兼容旧状态并在重开清空', () => {
+  const g = fixed(12);
+  const data = { nested: { targets: [2, 3] } };
+  g.rememberPrivate(0, 'wolf-choice', data, 'initial');
+  data.nested.targets.push(9);
+  g.rememberPrivate(0, 'wolf-choice', { target: 9 }, 'initial');
+  assert.equal(g.context(0).privateHistory.length, 1);
+  assert.deepEqual(g.context(0).privateHistory[0].data.nested.targets, [2, 3]);
+  g.context(0).privateHistory[0].data.nested.targets.push(8);
+  assert.deepEqual(g.context(0).privateHistory[0].data.nested.targets, [2, 3]);
+  for (let id = 1; id < 12; id++) assert.deepEqual(g.context(id).privateHistory, []);
+  g.round++;
+  g.rememberPrivate(0, 'wolf-choice', { target: null }, 'initial');
+  assert.equal(g.context(0).privateHistory.length, 2);
+  delete g.privateHistory;
+  assert.deepEqual(g.context(0).privateHistory, []);
+  g.rememberPrivate(0, 'wolf-choice', { target: null }, 'initial');
+  g.reset();
+  assert.deepEqual(g.privateHistory, {});
+});
+
+test('女巫完整记住可见刀口、空刀、药水状态和不使用选择，用尽解药后隐藏刀口', () => {
+  for (const size of [6, 12]) {
+    const g = fixed(size);
+    const witch = g.players.find((p) => p.role === '女巫').id;
+    g.observeNight(witch);
+    g.observeNight(witch, 0);
+    assert.deepEqual(g.context(witch).privateHistory[0].data, {
+      victimVisible: true,
+      target: null,
+      potions: { save: true, poison: true },
+      canSave: false,
+      poisonAvailable: true,
+    });
+    g.resolveNight({}, null);
+    assert.deepEqual(g.context(witch).privateHistory.at(-1).data, { save: false, poison: null });
+    g.round = 2;
+    g.phase = 'night';
+    g.observeNight(witch, 0);
+    g.resolveNight({ [witch]: { save: true, poison: null } }, 0);
+    const observations = () =>
+      g.context(witch).privateHistory.filter((e) => e.stage === 'observation');
+    assert.equal(observations()[1].data.target, 1);
+    assert.equal(observations()[1].data.canSave, true);
+    assert.deepEqual(g.context(witch).privateHistory.at(-1).data, { save: true, poison: null });
+    g.round = 3;
+    g.phase = 'night';
+    g.observeNight(witch, 1);
+    assert.deepEqual(observations()[2].data, {
+      victimVisible: false,
+      potions: { save: false, poison: true },
+      canSave: false,
+      poisonAvailable: true,
+    });
+    g.resolveNight({ [witch]: { poison: 1 } }, null);
+    assert.deepEqual(g.context(witch).privateHistory.at(-1).data, { save: false, poison: 2 });
+    for (const p of g.players.filter((p) => p.id !== witch))
+      assert.equal(
+        g.context(p.id).privateHistory.some((e) => e.type.startsWith('witch-')),
+        false,
+      );
+  }
+});
+
+test('预言家和守卫保留查验与守护的采纳结果以及空行动，猎人保留机会和开枪结果', () => {
+  const g = fixed(12);
+  g.resolveNight({ 4: { target: 0 }, 7: { target: 8 } }, null);
+  assert.deepEqual(g.context(4).privateHistory.at(-1).data, { target: 1, result: '狼人' });
+  assert.deepEqual(g.context(7).privateHistory.at(-1).data, { target: 9 });
+  g.round = 2;
+  g.phase = 'night';
+  g.resolveNight({}, null);
+  assert.deepEqual(g.context(4).privateHistory.at(-1).data, { target: null, result: null });
+  assert.deepEqual(g.context(7).privateHistory.at(-1).data, { target: null });
+  for (const target of [null, 0]) {
+    const hunterGame = fixed(12);
+    hunterGame.resolveNight({}, 6);
+    assert.equal(hunterGame.phase, 'hunter');
+    assert.deepEqual(hunterGame.context(6).privateHistory.at(-1).data, { canShoot: true });
+    hunterGame.shoot(target);
+    assert.deepEqual(hunterGame.context(6).privateHistory.at(-1).data, {
+      target: target === null ? null : 1,
+    });
+    assert.deepEqual(hunterGame.context(8).privateHistory, []);
+  }
 });

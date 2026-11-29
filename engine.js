@@ -4,12 +4,21 @@
   else root.Nightfall = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (Limits) {
   'use strict';
-  const limitSpeech =
-    Limits?.truncateUnicode ||
-    ((value, limit = 1400) =>
-      Array.from(String(value ?? ''))
-        .slice(0, limit)
-        .join(''));
+  const speechLimit = Limits?.SPEECH_CHAR_LIMIT || 1400;
+  function validateSpeech(value) {
+    const text = String(value ?? '');
+    const length = Array.from(text).length;
+    if (length > speechLimit)
+      throw Object.assign(
+        Error(`发言共 ${length} 个字符，最多允许 ${speechLimit} 个字符，请手动重试。`),
+        {
+          code: 'SPEECH_TOO_LONG',
+          actualLength: length,
+          maxLength: speechLimit,
+        },
+      );
+    return text;
+  }
   const ROLES = {
     6: ['狼人', '狼人', '预言家', '女巫', '平民', '平民'],
     12: [
@@ -56,6 +65,7 @@
       this.settlementDestination = null;
       this.logs = [];
       this.knowledge = {};
+      this.privateHistory = {};
       this.potions = { save: true, poison: true };
       this.potionHistory = [];
       this.wolfAttackHistory = [];
@@ -74,6 +84,40 @@
       this.speeches = [];
       this.speechHistory = [];
       return this;
+    }
+    rememberPrivate(id, type, data, stage = 'action') {
+      this.privateHistory ||= {};
+      const history = (this.privateHistory[id] ||= []);
+      if (
+        history.some(
+          (entry) => entry.round === this.round && entry.type === type && entry.stage === stage,
+        )
+      )
+        return;
+      history.push({
+        round: this.round,
+        phase: this.phase,
+        type,
+        stage,
+        data: JSON.parse(JSON.stringify(data)),
+      });
+    }
+    observeNight(id, victim = null) {
+      if (this.players[id]?.role !== '女巫' || !this.players[id].alive) return;
+      const victimVisible = this.potions.save;
+      const options = this.witchOptions(victim);
+      this.rememberPrivate(
+        id,
+        'witch-observation',
+        {
+          victimVisible,
+          ...(victimVisible ? { target: victim === null ? null : victim + 1 } : {}),
+          potions: { ...this.potions },
+          canSave: options.canSave,
+          poisonAvailable: options.poisonAvailable,
+        },
+        'observation',
+      );
     }
     pick(items) {
       return items.length ? items[Math.floor(this.random() * items.length)] : null;
@@ -263,6 +307,44 @@
     resolveNight(choices = {}, fixedVictim, { deferSettlement = false } = {}) {
       const plan = this.nightPlan(choices, fixedVictim),
         { victim, saved, guardTarget, poisoned, seerCheck } = plan;
+      for (const player of this.alive()) {
+        if (player.role === '狼人') {
+          const target =
+            this.wolfChoices(choices).find((choice) => choice.id === player.id)?.target ?? null;
+          this.rememberPrivate(
+            player.id,
+            'wolf-choice',
+            { target: target === null ? null : target + 1 },
+            'initial',
+          );
+          this.rememberPrivate(
+            player.id,
+            'wolf-result',
+            { target: victim === null ? null : victim + 1 },
+            'settled',
+          );
+        } else if (player.role === '女巫') {
+          this.observeNight(player.id, victim);
+          this.rememberPrivate(player.id, 'witch-action', {
+            save: saved,
+            poison: poisoned === null ? null : poisoned + 1,
+          });
+        } else if (player.role === '预言家') {
+          this.rememberPrivate(
+            player.id,
+            'seer-action',
+            {
+              target: seerCheck ? seerCheck.target + 1 : null,
+              result: seerCheck?.result ?? null,
+            },
+            'settled',
+          );
+        } else if (player.role === '守卫') {
+          this.rememberPrivate(player.id, 'guard-action', {
+            target: guardTarget === null ? null : guardTarget + 1,
+          });
+        }
+      }
       this.wolfAttackHistory.push({ round: this.round, target: victim });
       this.lastGuard = guardTarget;
       if (plan.guardId !== null) {
@@ -306,6 +388,12 @@
         this.pendingHunter = hunter[0];
         this.afterHunter = 'discussion';
         this.phase = 'hunter';
+        this.rememberPrivate(
+          this.pendingHunter,
+          'hunter-opportunity',
+          { canShoot: true },
+          'observation',
+        );
         this.event('猎人出局，可选择是否发动技能。', true);
       } else this.#settle('discussion', deferSettlement && deaths.size > 0);
       return { ...plan, deaths: [...this.nightDeaths] };
@@ -355,10 +443,11 @@
         this.lastWordsQueue[0] !== id
       )
         throw Error('当前不是该玩家的遗言顺序');
+      const speech = validateSpeech(text);
       this.lastWordsQueue.shift();
       this.speechHistory.push({
         id,
-        text: limitSpeech(text),
+        text: speech,
         round: this.round,
         pk: false,
         lastWords: true,
@@ -382,7 +471,7 @@
       )
         throw Error('当前不能发言');
       if (this.speeches.some((s) => s.id === id && s.pk === !!this.pk)) throw Error('本轮已经发言');
-      const entry = { id, text: limitSpeech(text), round: this.round, pk: !!this.pk };
+      const entry = { id, text: validateSpeech(text), round: this.round, pk: !!this.pk };
       this.speeches.push(entry);
       this.speechHistory.push(entry);
     }
@@ -481,6 +570,12 @@
           this.pendingHunter = p.id;
           this.afterHunter = 'night';
           this.phase = 'hunter';
+          this.rememberPrivate(
+            this.pendingHunter,
+            'hunter-opportunity',
+            { canShoot: true },
+            'observation',
+          );
           this.event('猎人可选择开枪。', true);
           return { eliminated: p.id, hunter: true };
         }
@@ -498,6 +593,9 @@
         if (victim === null || !this.players[victim]?.alive || victim === this.pendingHunter)
           throw Error('猎人目标无效');
       }
+      this.rememberPrivate(this.pendingHunter, 'hunter-action', {
+        target: victim === null ? null : victim + 1,
+      });
       if (victim !== null) {
         const p = this.players[victim];
         p.alive = false;
@@ -531,29 +629,12 @@
       this.speeches = [];
       this.event(`第 ${this.round} 夜开始。`);
     }
-    context(
-      id,
-      names = [],
-      {
-        includeAllSpeeches = false,
-        includeAllPublicEvents = false,
-        recentSpeechRounds = null,
-        includeVoteHistory = false,
-      } = {},
-    ) {
+    context(id, names = []) {
       const player = this.players[id];
-      // recentSpeechRounds keeps every speech from the latest N rounds (current round included).
-      const speeches = includeAllSpeeches
-        ? this.speechHistory
-        : Number.isInteger(recentSpeechRounds) && recentSpeechRounds > 0
-          ? this.speechHistory.filter((item) => item.round > this.round - recentSpeechRounds)
-          : this.speechHistory.slice(-120);
-      const publicLogs = this.logs.filter((event) => !event.private);
-      const events = includeAllPublicEvents ? publicLogs : publicLogs.slice(-16);
-      const previousVoteDay = includeVoteHistory
-        ? this.voteHistory.findLast((record) => record.round < this.round)?.round
-        : undefined;
+      const speeches = this.speechHistory;
+      const events = this.logs.filter((event) => !event.private);
       return {
+        privateHistory: JSON.parse(JSON.stringify(this.privateHistory?.[id] || [])),
         seat: id + 1,
         name: names[id] || String(id + 1) + '号',
         role: player.role,
@@ -597,19 +678,14 @@
         ...(player.role === '守卫'
           ? { guardHistory: this.guardHistory.map((entry) => ({ ...entry })) }
           : {}),
-        ...(includeVoteHistory
-          ? {
-              voteHistory: this.voteHistory
-                .filter(({ round }) => round === this.round || round === previousVoteDay)
-                .map((record) => ({
-                  ...record,
-                  ballots: record.ballots.map((ballot) => ({ ...ballot })),
-                  pkCandidates: [...record.pkCandidates],
-                })),
-            }
-          : {}),
+        voteHistory: this.voteHistory.map((record) => ({
+          ...record,
+          ballots: record.ballots.map((ballot) => ({ ...ballot })),
+          pkCandidates: [...record.pkCandidates],
+        })),
         pk: this.pk?.map((item) => item + 1),
-        speeches: speeches.map((item) => ({
+        speeches: speeches.map((item, index) => ({
+          sequence: index + 1,
           seat: item.id + 1,
           text: item.text,
           round: item.round,

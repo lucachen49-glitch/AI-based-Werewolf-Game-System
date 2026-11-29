@@ -15,6 +15,7 @@ function agentResponse(text) {
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
+const { watch } = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
@@ -189,11 +190,32 @@ async function fixture(t, options = {}) {
   });
   const start = (selectedAgent = agent) =>
     productions.create({ storyId: story.id, version: story.version, agent: selectedAgent });
-  const wait = (id, stage, status = 'awaiting_confirmation') =>
-    until(async () => {
-      const j = await productions.get(id);
-      return j.stage === stage && j.status === status && j;
+  const wait = async (id, stage, status = 'awaiting_confirmation') => {
+    let notify = () => {};
+    let last;
+    const watcher = watch(path.join(settings.root, id), () => notify());
+    let expire;
+    const expired = new Promise((resolve) => {
+      expire = resolve;
     });
+    const timer = setTimeout(expire, 60000);
+    try {
+      for (;;) {
+        const changed = new Promise((resolve) => {
+          notify = resolve;
+        });
+        last = await productions.get(id);
+        if (last.stage === stage && last.status === status) return last;
+        if (await Promise.race([changed.then(() => false), expired.then(() => true)]))
+          throw Error(
+            `制作状态等待超时，期望 ${stage}/${status}，实际 ${last.stage}/${last.status}，${last.errorCode || ''} ${last.message || ''}`,
+          );
+      }
+    } finally {
+      clearTimeout(timer);
+      watcher.close();
+    }
+  };
   const confirm = async (id, stage, extra = {}) => {
     let j = await productions.get(id),
       a = j.artId ? await art.get(j.artId) : null;

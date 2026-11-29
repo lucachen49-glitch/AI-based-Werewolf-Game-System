@@ -176,7 +176,9 @@ test('第三天女巫的发言请求带入已结算的两次用药，刀口和�
     return {
       ok: true,
       status: 200,
-      json: async () => ({ choices: [{ message: { content: '{"speech":"我今天投7号。"}' } }] }),
+      json: async () => ({
+        choices: [{ message: { content: '{"speakerSeat":1,"speech":"我今天投7号。"}' } }],
+      }),
     };
   };
   const outcome = await vm.runInContext("requestAgentDecision(0, 'speech', {}, epoch)", context);
@@ -250,7 +252,7 @@ test('完整流程重置取消请求，API 故障等待修复后继续终局', a
             message: {
               content: JSON.stringify(
                 input.task === 'speech'
-                  ? { speech: '按信息判断' }
+                  ? { speakerSeat: input.context.seat, speech: '按信息判断' }
                   : input.task === 'night' && input.context.role === '女巫'
                     ? { save: false, poison: null }
                     : { target: input.context.allowedTargets[0] ?? null },
@@ -426,7 +428,9 @@ test('个人选刀在上帝历史和导出保留，普通观战及实际 Agent �
     requests.push(JSON.parse(request.body));
     return {
       ok: true,
-      json: async () => ({ choices: [{ message: { content: '{"speech":"请说明判断依据。"}' } }] }),
+      json: async () => ({
+        choices: [{ message: { content: '{"speakerSeat":1,"speech":"请说明判断依据。"}' } }],
+      }),
     };
   };
   context.capture = async (text) => {
@@ -458,8 +462,10 @@ test('个人选刀在上帝历史和导出保留，普通观战及实际 Agent �
   assert.equal(requests.length, 1);
   assert.doesNotMatch(
     JSON.stringify(requests[0].messages),
-    /wolfChoices|提议袭击|票数相同|godText|wolf-choice/,
+    /wolfChoices|提议袭击|票数相同|godText/,
   );
+  const sent = JSON.parse(requests[0].messages.at(-1).content).context;
+  assert.ok(sent.privateHistory.some((entry) => entry.type === 'wolf-choice'));
   vm.runInContext("setPerspective('god')", context);
   assert.match(
     vm.runInContext("$('commentaryList').innerHTML", context),
@@ -546,7 +552,9 @@ test('竖屏真实API断连与恢复立即同步人物和字幕，不重建媒�
         : {
             ok: true,
             json: async () => ({
-              choices: [{ message: { content: '{"speech":"先听听大家的意见。"}' } }],
+              choices: [
+                { message: { content: '{"speakerSeat":1,"speech":"先听听大家的意见。"}' } },
+              ],
             }),
           };
     const focus = read("$('portraitHero').dataset.focus"),
@@ -619,7 +627,7 @@ test('5 号串位自动重生成一次，前稿不播出也不传给后置位', 
   assert.equal(playbacks.length, 0);
   assert.notEqual(chat[0].body.requestId, chat[1].body.requestId);
   assert.equal(chat[0].body.messages[1].content, chat[1].body.messages[1].content);
-  assert.match(chat[1].body.messages[0].content, /报错了自己的座号。你是 5 号/);
+  assert.match(chat[1].body.messages[0].content, /正文自报座号.*你是 5 号/);
   const { safeEntry } = require('./agent-log.cjs');
   const logged = safeEntry({ ...events[0], event: 'validation_failed' });
   assert.equal(logged.validation.rule, 'SPEECH_SEAT_MISMATCH');
@@ -814,7 +822,7 @@ test('狼人实际请求携带被守住的最终刀口，所有行动上下文�
             message: {
               content:
                 body.action.task === 'speech'
-                  ? '{"speech":"我会结合票型判断。"}'
+                  ? JSON.stringify({ speakerSeat: body.action.seat, speech: '我会结合票型判断。' })
                   : '{"target":null}',
             },
           },
@@ -919,4 +927,55 @@ test('猎人错误响应暂停并保留技能，手动重试明确开枪或放�
       assert.deepEqual(validated[0].validatedAction, { target });
     });
   }
+});
+
+test('狼队首轮选择、确认时看到的队友选择和确认结果完整保留，首次请求隔离未公开选择', async (t) => {
+  const h = wolfHarness(t, { size: 6, historyContext: 'recent' });
+  const { read, groups } = h;
+  const initial = h.start();
+  await until(() => groups.length === 1);
+  for (const request of groups[0].requests) {
+    const sent = JSON.parse(request.messages.at(-1).content).context;
+    assert.equal(sent.speeches.length, 130);
+    assert.equal(sent.publicEvents.length, 22);
+    assert.deepEqual(sent.privateHistory, []);
+    assert.equal(sent.firstRoundChoices, undefined);
+  }
+  groups[0].result(1, 5);
+  groups[0].result(2, 6);
+  groups[0].close();
+  const choices = await initial;
+  h.context.confirmationChoices = choices;
+  const confirmation = read(
+    'collectWolfChoices(game.alive().filter(p=>p.role==="狼人"),epoch,null,confirmationChoices)',
+  );
+  await until(() => groups.length === 2);
+  for (const request of groups[1].requests) {
+    const sent = JSON.parse(request.messages.at(-1).content).context;
+    assert.equal(sent.privateHistory.length, 2);
+    assert.deepEqual(sent.privateHistory[0].data, { target: request.action.seat === 1 ? 5 : 6 });
+    assert.deepEqual(sent.privateHistory[1].data.choices, [
+      { seat: 1, target: 5 },
+      { seat: 2, target: 6 },
+    ]);
+  }
+  groups[1].result(1, 5);
+  groups[1].result(2, 5);
+  groups[1].close();
+  h.context.confirmedChoices = await confirmation;
+  read('game.resolveNight(confirmedChoices,4)');
+  const memories = JSON.parse(read('JSON.stringify(game.context(0).privateHistory)'));
+  assert.deepEqual(
+    memories.map((e) => [e.type, e.stage]),
+    [
+      ['wolf-choice', 'initial'],
+      ['wolf-confirmation', 'observation'],
+      ['wolf-choice', 'confirmation'],
+      ['wolf-result', 'settled'],
+    ],
+  );
+  assert.deepEqual(memories[0].data, { target: 5 });
+  assert.deepEqual(memories[2].data, { target: 5 });
+  assert.deepEqual(memories[3].data, { target: 5 });
+  assert.equal(read('game.context(4).privateHistory.length'), 0);
 });
