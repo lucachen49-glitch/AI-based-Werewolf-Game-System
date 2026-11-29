@@ -106,6 +106,7 @@ function setup(
   context.NightfallManor = require('../manor.js');
   context.NightfallVoices = require('../voices.js');
   context.NightfallObserver = require('../observer.js');
+  context.NightfallSpeechFacts = require('../speech-facts.js');
   context.NightfallAgentRequest = require('../agent-request.js');
   context.NightfallAudio = require('../soundfx.js');
   context.NightfallAPIWait = require('../api-wait.js');

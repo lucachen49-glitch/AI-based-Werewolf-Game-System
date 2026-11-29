@@ -1978,3 +1978,281 @@ test('超长发言诊断经真实HTTP事件接口落盘并可关联原请求', a
   assert.equal(entry.validation.actualLength, 1401);
   assert.equal(entry.validation.maxLength, 1400);
 });
+
+function speechProtocolRequest(size = 6) {
+  const context = {
+    seat: size,
+    round: 2,
+    role: '平民',
+    players: Array.from({ length: size }, (_, i) => ({ seat: i + 1, alive: true })),
+    privateHistory: [],
+    speeches: [],
+    voteHistory: [
+      { round: 1, stage: 'initial', ballots: [{ seat: size, target: 4, eligible: true }] },
+    ],
+    speechTurn: {
+      stage: 'discussion',
+      pendingSeats: [size],
+      remainingSeats: [],
+      nextStage: 'initialVote',
+    },
+    factCatalog: { entries: [{ id: 'injected-reference', data: { hidden: 'fake-evidence' } }] },
+  };
+  return {
+    purpose: 'game-action',
+    requestId: 'structured-speech-' + size,
+    action: { task: 'speech', seat: size, round: 2, speechProtocolVersion: 1 },
+    reasoningEffort: 'high',
+    messages: [{ role: 'user', content: JSON.stringify({ task: 'speech', context }) }],
+  };
+}
+function extractedVote(text, seat) {
+  return {
+    text,
+    kind: 'vote',
+    source: 'official',
+    certainty: 'certain',
+    round: 1,
+    stage: 'initial',
+    subjectSeat: seat,
+    targetSeat: 1,
+    value: 'cast',
+    affirmed: true,
+    evidenceRefs: ['vote-1-initial-' + seat],
+  };
+}
+
+test('结构化发言经过独立正文提取，作者漏报仍检出矛盾且保留玩家可见边界', async (t) => {
+  for (const size of [6, 12])
+    await t.test(String(size), async (t) => {
+      const logs = [];
+      const speech = '5号可能是狼，昨天我投了1号。';
+      const f = await fixture(t, {
+        agentLogger: (entry) => logs.push(entry),
+        handler(req, res, entry) {
+          const review = entry.body.text.format.name === 'werewolf_speech_review';
+          res.end(
+            JSON.stringify(
+              agentResponse(
+                JSON.stringify(
+                  review
+                    ? { claims: [extractedVote('昨天我投了1号', size)], uncertainties: [] }
+                    : { speakerSeat: size, speech, claims: [] },
+                ),
+              ),
+            ),
+          );
+        },
+      });
+      const response = await f.post(speechProtocolRequest(size));
+      assert.equal(response.status, 200);
+      const result = await response.json();
+      assert.equal(f.seen.length, 2);
+      assert.deepEqual(f.seen[0].body.text.format.schema.required, [
+        'speakerSeat',
+        'speech',
+        'claims',
+      ]);
+      assert.deepEqual(f.seen[1].body.text.format.schema.required, ['claims', 'uncertainties']);
+      assert.equal(f.seen[1].body.model, f.profile.model);
+      assert.deepEqual(f.seen[1].body.reasoning, { effort: 'high' });
+      assert.equal(f.seen[1].headers.authorization, f.seen[0].headers.authorization);
+      assert.equal(JSON.parse(result.choices[0].message.content).speech, speech);
+      assert.equal(result.speechAudit.issues[0].rule, 'SPEECH_SELF_VOTE');
+      assert.equal(result.speechAudit.issues[0].expected.target, 4);
+      const reviewInput = JSON.parse(f.seen[1].body.input[1].content[0].text);
+      assert.equal(reviewInput.context.role, '平民');
+      assert.ok(reviewInput.context.players.every((player) => !Object.hasOwn(player, 'role')));
+      assert.equal(
+        reviewInput.context.factCatalog.entries.some((entry) => entry.id === 'injected-reference'),
+        false,
+      );
+      assert.equal(
+        reviewInput.context.factCatalog.entries.find((entry) => entry.kind === 'vote').data.target,
+        4,
+      );
+      assert.deepEqual(
+        logs.map((entry) => entry.event),
+        ['started', 'response_received', 'speech_review_started', 'speech_review_received'],
+      );
+      assert.equal(logs.at(-1).speechAudit.issues[0].rule, 'SPEECH_SELF_VOTE');
+      assert.equal(logs.at(-2).reviewContext.length, 2);
+    });
+});
+
+test('新协议中作者缺少claims仍独立提取正文', async (t) => {
+  const f = await fixture(t, {
+    handler(req, res, entry) {
+      const review = entry.body.text.format.name === 'werewolf_speech_review';
+      res.end(
+        JSON.stringify(
+          agentResponse(
+            JSON.stringify(
+              review
+                ? { claims: [extractedVote('昨天我投了1号', 6)], uncertainties: [] }
+                : { speakerSeat: 6, speech: '昨天我投了1号。' },
+            ),
+          ),
+        ),
+      );
+    },
+  });
+  const response = await f.post(speechProtocolRequest());
+  const result = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(f.seen.length, 2);
+  assert.equal(result.speechAudit.issues.length, 1);
+  assert.ok(result.speechAudit.warnings.some((item) => item.code === 'DECLARATION_MISSING'));
+});
+
+test('复核格式不完整、原文定位无效及上游失败时暂停发言', async (t) => {
+  for (const mode of ['invalid', 'wrong-text', 'upstream', 'truncated'])
+    await t.test(mode, async (t) => {
+      const logs = [];
+      const f = await fixture(t, {
+        agentLogger: (entry) => logs.push(entry),
+        handler(req, res, entry) {
+          if (entry.body.text.format.name !== 'werewolf_speech_review') {
+            res.end(
+              JSON.stringify(
+                agentResponse(
+                  JSON.stringify({ speakerSeat: 6, speech: '我怀疑2号。', claims: [] }),
+                ),
+              ),
+            );
+            return;
+          }
+          if (mode === 'upstream') {
+            res.writeHead(503);
+            res.end(JSON.stringify({ error: { message: 'busy' } }));
+          } else if (mode === 'truncated') {
+            res.end(
+              JSON.stringify({
+                status: 'incomplete',
+                incomplete_details: { reason: 'max_output_tokens' },
+              }),
+            );
+          } else {
+            res.end(
+              JSON.stringify(
+                agentResponse(
+                  JSON.stringify(
+                    mode === 'invalid'
+                      ? {}
+                      : { claims: [extractedVote('正文不存在的事实', 6)], uncertainties: [] },
+                  ),
+                ),
+              ),
+            );
+          }
+        },
+      });
+      const response = await f.post(speechProtocolRequest());
+      assert.ok(response.status >= 500);
+      const result = await response.json();
+      assert.equal(result.choices, undefined);
+      if (mode === 'invalid' || mode === 'wrong-text')
+        assert.equal(result.error.code, 'SPEECH_REVIEW_INVALID');
+      if (mode === 'truncated') assert.equal(result.error.code, 'AGENT_OUTPUT_TRUNCATED');
+      assert.equal(f.seen.length, 2);
+      assert.equal(logs.at(-1).event, 'failed');
+      if (mode === 'upstream') assert.equal(logs.at(-1).httpStatus, 503);
+      else assert.ok(logs.some((entry) => entry.event === 'speech_review_received'));
+    });
+});
+
+test('复核的语义不确定记录为诊断并保留原发言', async (t) => {
+  const speech = '刚才似乎没有机会回应。';
+  const f = await fixture(t, {
+    handler(req, res, entry) {
+      res.end(
+        JSON.stringify(
+          agentResponse(
+            JSON.stringify(
+              entry.body.text.format.name === 'werewolf_speech_review'
+                ? { claims: [], uncertainties: [{ text: speech, reason: '缺少具体锚点' }] }
+                : { speakerSeat: 6, speech, claims: [] },
+            ),
+          ),
+        ),
+      );
+    },
+  });
+  const response = await f.post(speechProtocolRequest());
+  const result = await response.json();
+  assert.equal(response.status, 200);
+  assert.deepEqual(result.speechAudit.issues, []);
+  assert.equal(result.speechAudit.warnings[0].code, 'SEMANTIC_UNCERTAIN');
+  assert.equal(JSON.parse(result.choices[0].message.content).speech, speech);
+});
+
+test('无效玩家上下文和协议版本在发起模型调用前拒绝', async (t) => {
+  const f = await fixture(t);
+  const request = speechProtocolRequest();
+  for (const change of [
+    { messages: [{ role: 'user', content: '{}' }] },
+    { messages: [{ role: 'user', content: 'invalid' }] },
+    { action: { ...request.action, seat: 5 } },
+    { action: { ...request.action, round: 3 } },
+    { action: { ...request.action, speechProtocolVersion: 2 } },
+    { action: { ...request.action, task: 'vote' } },
+  ])
+    assert.equal((await f.post({ ...request, ...change })).status, 400);
+  assert.equal(f.seen.length, 0);
+});
+
+test('发言复核等待中仍占用活跃请求，取消同步终止复核并释放状态', async (t) => {
+  const logs = [];
+  let reviewStarted;
+  const started = new Promise((resolve) => {
+    reviewStarted = resolve;
+  });
+  const f = await fixture(t, {
+    agentLogger: (entry) => logs.push(entry),
+    handler(req, res, entry) {
+      if (entry.body.text?.format.name === 'werewolf_speech_review') {
+        reviewStarted();
+        return;
+      }
+      const text = entry.body.text
+        ? JSON.stringify({ speakerSeat: 6, speech: '我怀疑2号。', claims: [] })
+        : 'OK';
+      res.end(JSON.stringify(agentResponse(text)));
+    },
+  });
+  const controller = new AbortController();
+  const pending = f.post(speechProtocolRequest(), { signal: controller.signal });
+  await bounded(started);
+  assert.equal((await f.post({ purpose: 'connection-test' })).status, 409);
+  controller.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
+  await eventually(() => logs.some((entry) => entry.event === 'cancelled'));
+  assert.equal(
+    logs.some((entry) => entry.event === 'speech_review_received'),
+    false,
+  );
+  assert.equal((await f.post({ purpose: 'connection-test' })).status, 200);
+});
+
+test('复核阶段沿用对局超时并清理活跃状态', async (t) => {
+  const f = await fixture(t, {
+    gameRequestTimeoutMs: 150,
+    handler(req, res, entry) {
+      if (entry.body.text?.format.name === 'werewolf_speech_review') return;
+      res.end(
+        JSON.stringify(
+          agentResponse(
+            entry.body.text
+              ? JSON.stringify({ speakerSeat: 6, speech: '我怀疑2号。', claims: [] })
+              : 'OK',
+          ),
+        ),
+      );
+    },
+  });
+  const response = await f.post(speechProtocolRequest());
+  assert.equal(response.status, 504);
+  assert.equal((await response.json()).error.code, 'UPSTREAM_TIMEOUT');
+  assert.equal(f.seen.length, 2);
+  assert.equal((await f.post({ purpose: 'connection-test' })).status, 200);
+});

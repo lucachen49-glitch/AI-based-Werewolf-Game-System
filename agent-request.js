@@ -1,8 +1,12 @@
 (function (root, factory) {
-  const api = factory();
+  const api = factory(
+    typeof module === 'object' && module.exports
+      ? require('./speech-facts.js')
+      : root.NightfallSpeechFacts,
+  );
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.NightfallAgentRequest = api;
-})(globalThis, () => {
+})(globalThis, (SpeechFacts) => {
   const PROTOCOL = 'responses';
   const OUTPUT_MAX_TOKENS = 25000;
   const DEFAULT_REASONING_EFFORT = 'medium';
@@ -60,6 +64,8 @@
     actionRole,
     allowedTargets,
     nightOptions,
+    speechProtocolVersion,
+    speechReview = false,
   }) {
     const body = {
       model: model.trim(),
@@ -90,6 +96,15 @@
           },
         },
       };
+    if (actionTask === 'speech' && speechProtocolVersion === SpeechFacts.VERSION) {
+      const format = body.text.format;
+      format.schema.properties.claims = { type: 'array', items: SpeechFacts.claimSchema };
+      format.schema.required.push('claims');
+      if (speechReview) {
+        format.name = 'werewolf_speech_review';
+        format.schema = SpeechFacts.reviewSchema;
+      }
+    }
     if (actionTask === 'vote' || actionTask === 'hunter') {
       const targetSchema = Array.isArray(allowedTargets)
         ? {

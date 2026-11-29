@@ -12,6 +12,7 @@ const {
   MAX_BYTES: AGENT_CONFIG_MAX_BYTES,
 } = require('./agent-config.cjs');
 const AgentRequest = require('./agent-request.js');
+const SpeechFacts = require('./speech-facts.js');
 const Limits = require('./limits.js');
 const { randomUUID } = require('node:crypto');
 const { requestAgent, requestAgentWithRetry } = require('./agent-transport.cjs');
@@ -163,6 +164,9 @@ function validateChat(body) {
       !['speech', 'night', 'vote', 'hunter'].includes(body.action.task) ||
       (body.action.role !== undefined &&
         !['狼人', '守卫', '预言家', '女巫', '猎人', '平民'].includes(body.action.role)) ||
+      (body.action.speechProtocolVersion !== undefined &&
+        (body.action.task !== 'speech' ||
+          body.action.speechProtocolVersion !== SpeechFacts.VERSION)) ||
       !Number.isInteger(body.action.seat) ||
       body.action.seat < 1 ||
       body.action.seat > 12 ||
@@ -377,7 +381,8 @@ async function executeChat(body, options, controller, onRequest = () => {}) {
     diagnostic = null,
     httpStatus,
     responseData,
-    gameRequestKey = null;
+    gameRequestKey = null,
+    speechContext = null;
   const log = (event, code, details = {}) => {
     if (diagnostic)
       options.agentLogger({
@@ -411,6 +416,24 @@ async function executeChat(body, options, controller, onRequest = () => {}) {
     }
     validateChat(body);
     body = await options.resolveCredential(body);
+    if (gameAction && body.action?.speechProtocolVersion === SpeechFacts.VERSION) {
+      const userMessage = body.messages.findLast((message) => message.role === 'user');
+      try {
+        speechContext = JSON.parse(userMessage?.content).context;
+      } catch {
+        throw new ApiError(400, 'INVALID_CONFIG', '发言请求缺少可核验的玩家上下文');
+      }
+      if (
+        !speechContext ||
+        speechContext.seat !== body.action.seat ||
+        speechContext.round !== body.action.round ||
+        !Array.isArray(speechContext.players) ||
+        ![6, 12].includes(speechContext.players.length) ||
+        speechContext.seat > speechContext.players.length
+      )
+        throw new ApiError(400, 'INVALID_CONFIG', '发言上下文与当前席位或轮次不一致');
+      speechContext.factCatalog = SpeechFacts.catalog(speechContext);
+    }
     if (diagnostic && ['speech', 'vote', 'night', 'hunter'].includes(body.action?.task))
       diagnostic.requestContext = body.messages;
     if (Buffer.byteLength(JSON.stringify(body)) > options.maxRequestBytes)
@@ -445,6 +468,7 @@ async function executeChat(body, options, controller, onRequest = () => {}) {
       actionRole: gameAction ? body.action?.role : undefined,
       allowedTargets: body.action?.allowedTargets,
       nightOptions: body.action?.nightOptions,
+      speechProtocolVersion: body.action?.speechProtocolVersion,
     });
     if (diagnostic && requestBody.text) diagnostic.requestedFormat = requestBody.text.format.type;
     if (controller.signal.aborted) throw Object.assign(Error('Cancelled'), { name: 'AbortError' });
@@ -509,6 +533,76 @@ async function executeChat(body, options, controller, onRequest = () => {}) {
     log('response_received', undefined, {
       assistantResponse: diagnostic?.assistantResponse ?? result.choices[0].message.content,
     });
+    if (
+      gameAction &&
+      body.action?.task === 'speech' &&
+      body.action.speechProtocolVersion === SpeechFacts.VERSION
+    ) {
+      let action;
+      try {
+        action = AgentRequest.parseActionJSON(result.choices[0].message.content);
+      } catch {
+        /* The client handles malformed action JSON through its existing correction flow. */
+      }
+      if (
+        action &&
+        action.speakerSeat === body.action.seat &&
+        typeof action.speech === 'string' &&
+        action.speech.trim() &&
+        Limits.unicodeLength(action.speech) <= Limits.SPEECH_CHAR_LIMIT
+      ) {
+        const reviewContext = SpeechFacts.reviewMessages(action, speechContext);
+        const reviewBody = AgentRequest.responsesBody({
+          model: body.model,
+          messages: reviewContext,
+          reasoning_effort: body.reasoningEffort,
+          actionTask: 'speech',
+          speechProtocolVersion: SpeechFacts.VERSION,
+          speechReview: true,
+        });
+        log('speech_review_started', undefined, { reviewContext });
+        const reviewUpstream = await options.gameFetchImpl(endpoint, {
+          method: 'POST',
+          redirect: 'error',
+          signal: controller.signal,
+          timeoutMs: requestTimeoutMs,
+          headers: {
+            'Content-Type': 'application/json',
+            ...(body.apiKey ? { Authorization: 'Bearer ' + body.apiKey.trim() } : {}),
+          },
+          body: JSON.stringify(reviewBody),
+        });
+        httpStatus = reviewUpstream.status;
+        const reviewData = await readUpstream(reviewUpstream, controller);
+        if (!reviewUpstream.ok)
+          throw upstreamError(reviewUpstream.status, reviewData, body.reasoningEffort);
+        if (controller.signal.aborted)
+          throw Object.assign(Error('Cancelled'), { name: 'AbortError' });
+        let reviewResponse = assistantOutputText(reviewData);
+        try {
+          reviewResponse = AgentRequest.responseText(reviewData);
+          result.speechAudit = SpeechFacts.audit(
+            action,
+            speechContext,
+            AgentRequest.parseActionJSON(reviewResponse),
+          );
+        } catch (error) {
+          log('speech_review_received', error.code || 'SPEECH_REVIEW_INVALID', { reviewResponse });
+          if (error instanceof AgentRequest.ResponseError) throw error;
+          throw new ApiError(
+            502,
+            'SPEECH_REVIEW_INVALID',
+            error.code === 'SPEECH_REVIEW_INVALID'
+              ? error.message
+              : '正文语义复核未返回完整结构化结果，请重试当前发言。',
+          );
+        }
+        log('speech_review_received', undefined, {
+          reviewResponse,
+          speechAudit: result.speechAudit,
+        });
+      }
+    }
     return result;
   } catch (error) {
     const failure = timedOut
@@ -699,7 +793,7 @@ async function handleAgentEvent(req, res, agentLogger) {
       throw new ApiError(403, 'INVALID_ORIGIN', '请从游戏本机启动地址访问页面');
     if (!assertJSON(req))
       throw new ApiError(415, 'INVALID_CONTENT_TYPE', '请使用 JSON 格式发送请求');
-    const body = await readJSON(req, 4096);
+    const body = await readJSON(req, 512 * 1024);
     const codes = new Set([
       'ACTION_VALIDATED',
       'INVALID_AGENT_RESPONSE',

@@ -10,6 +10,8 @@ const events = new Set([
   'validation_failed',
   'stopped',
   'action_validated',
+  'speech_review_started',
+  'speech_review_received',
 ]);
 
 const validationRules = {
@@ -63,6 +65,16 @@ const validationRules = {
     field: 'speech',
     expected: 'visible_system_notification',
     reason: '系统私有通知来源与可见记录不符',
+  },
+  SPEECH_SELF_VOTE: {
+    field: 'speech',
+    expected: 'official_self_vote_history',
+    reason: '本人历史投票陈述与官方票型不符',
+  },
+  SPEECH_OPPORTUNITY: {
+    field: 'speech',
+    expected: 'recorded_self_speech_opportunities',
+    reason: '本人后续回应或发言机会与实际记录不符',
   },
   SPEECH_CHRONOLOGY: {
     field: 'speech',
@@ -218,10 +230,12 @@ function safeValidation(input) {
       'SPEECH_SEAT_MISMATCH',
       'SPEECH_PRIVATE_SOURCE',
       'SPEECH_CHRONOLOGY',
+      'SPEECH_SELF_VOTE',
+      'SPEECH_OPPORTUNITY',
       'SPEECH_REMAINING_TURNS',
     ]);
     result.issues = input.issues
-      .slice(0, 4)
+      .slice(0, 6)
       .filter((issue) => issue && speechRules.has(issue.rule))
       .map((issue) => {
         const detail = { rule: issue.rule };
@@ -233,6 +247,12 @@ function safeValidation(input) {
             .filter(
               (seat) => Number.isInteger(seat) && seat >= 1 && seat <= (result.roomSize || 12),
             );
+        if (typeof issue.text === 'string') detail.text = scrubText(issue.text).slice(0, 5600);
+        if (Array.isArray(issue.evidenceRefs))
+          detail.evidenceRefs = issue.evidenceRefs
+            .filter((ref) => typeof ref === 'string')
+            .slice(0, 12)
+            .map((ref) => scrubText(ref).slice(0, 100));
         return detail;
       });
   }
@@ -246,6 +266,93 @@ function safeValidation(input) {
       input.allowedTargetCount <= (result.roomSize || 12)
     )
       result.allowedTargetCount = input.allowedTargetCount;
+  }
+  return result;
+}
+
+function safeSpeechAudit(input) {
+  if (
+    !input ||
+    input.version !== 1 ||
+    !Number.isInteger(input.seat) ||
+    input.seat < 1 ||
+    input.seat > 12 ||
+    !Number.isInteger(input.round) ||
+    input.round < 1 ||
+    typeof input.speech !== 'string'
+  )
+    return;
+  const result = {
+    version: 1,
+    seat: input.seat,
+    round: input.round,
+    speech: scrubText(input.speech).slice(0, 5600),
+  };
+  const fields = [
+    'text',
+    'kind',
+    'source',
+    'certainty',
+    'round',
+    'stage',
+    'subjectSeat',
+    'targetSeat',
+    'value',
+    'affirmed',
+    'evidenceRefs',
+    'origin',
+    'status',
+    'rule',
+    'code',
+    'reason',
+    'expected',
+  ];
+  const expectedFields = [
+    'evidenceRef',
+    'target',
+    'eligible',
+    'visibleNoticeRefs',
+    'received',
+    'seat',
+    'remainingSeats',
+    'nextStage',
+    'anchorRef',
+    'completedRefs',
+    'current',
+    'beforeRef',
+    'afterRef',
+    'beforeSequence',
+    'afterSequence',
+  ];
+  const scalar = (value) =>
+    value === null ||
+    typeof value === 'boolean' ||
+    Number.isFinite(value) ||
+    typeof value === 'string';
+  const cleanValue = (value) =>
+    typeof value === 'string' ? scrubText(value).slice(0, 5600) : value;
+  for (const list of ['claims', 'issues', 'warnings', 'checks']) {
+    result[list] = (Array.isArray(input[list]) ? input[list] : []).slice(0, 256).map((item) => {
+      const detail = {};
+      if (!item || typeof item !== 'object') return detail;
+      for (const field of fields) {
+        const value = item[field];
+        if (field === 'expected' && value && typeof value === 'object') {
+          detail.expected = {};
+          for (const key of expectedFields) {
+            if (scalar(value[key])) detail.expected[key] = cleanValue(value[key]);
+            else if (Array.isArray(value[key]))
+              detail.expected[key] = value[key].filter(scalar).slice(0, 128).map(cleanValue);
+          }
+        } else if (scalar(value)) detail[field] = cleanValue(value);
+        else if (field === 'evidenceRefs' && Array.isArray(value))
+          detail[field] = value
+            .filter((ref) => typeof ref === 'string')
+            .slice(0, 12)
+            .map(cleanValue);
+      }
+      return detail;
+    });
   }
   return result;
 }
@@ -318,6 +425,12 @@ function safeEntry(entry) {
     if (Object.keys(action).length) result.validatedAction = action;
   }
   if (['speech', 'vote', 'night', 'hunter'].includes(result.task)) {
+    const speechAudit = safeSpeechAudit(entry.speechAudit);
+    if (speechAudit) result.speechAudit = speechAudit;
+    const reviewContext = diagnosticMessages(entry.reviewContext);
+    if (reviewContext) result.reviewContext = reviewContext;
+    if (typeof entry.reviewResponse === 'string')
+      result.reviewResponse = scrubText(entry.reviewResponse).slice(0, 2 * 1024 * 1024);
     const messages = diagnosticMessages(entry.requestContext);
     if (messages) result.requestContext = messages;
     if (typeof entry.assistantResponse === 'string')

@@ -281,12 +281,18 @@ for (const [rule, draft] of [
   ['SPEECH_PRIVATE_SOURCE', '我有10号首夜救我的私有信息。'],
   ['SPEECH_CHRONOLOGY', '8号指出问题后，7号就把焦点转成票型。'],
   ['SPEECH_REMAINING_TURNS', '等听完后续发言，再决定投谁。'],
+  ['SPEECH_SELF_VOTE', '昨天我首投11。'],
+  ['SPEECH_OPPORTUNITY', '第一轮8号指出问题后，我又回应了他。'],
 ]) {
   test(`${rule}在实际发言入口重写一次，仅采纳修正正文`, async (t) => {
     const h = speechPipeline(t, { size: 12, actors: [0] });
     h.read(`game.privateHistory[0]=[];game.speechHistory=[
       {id:6,round:1,pk:false,text:'7号原发言'},
       {id:7,round:1,pk:false,text:'8号指出问题'}]`);
+    if (rule === 'SPEECH_SELF_VOTE')
+      h.read(
+        `game.round=2;game.voteHistory=[{round:1,stage:'initial',ballots:[{seat:1,eligible:true,target:4}],pkCandidates:[]}];`,
+      );
     const running = h.start();
     await until(() => h.chat.length === 1);
     h.chat[0].speech(draft);
@@ -381,4 +387,420 @@ test('多项明确事实冲突同时收集，诊断仅保留白名单字段', ()
   assert.equal(seat.validation.expectedSeat, 5);
   assert.equal(seat.validation.actualSeat, 6);
   assert.deepEqual(seat.validation.fieldTypes, { speakerSeat: 'number' });
+});
+
+function selfVotes(h) {
+  h.input.round = 5;
+  h.input.selfVoteHistory = [
+    { round: 1, stage: 'initial', eligible: true, target: 5 },
+    { round: 2, stage: 'initial', eligible: true, target: 4 },
+    { round: 2, stage: 'pk', eligible: true, target: 11 },
+    { round: 3, stage: 'initial', eligible: true, target: 4 },
+    { round: 4, stage: 'initial', eligible: true, target: 10 },
+  ];
+  h.input.voteHistory = h.input.selfVoteHistory.map(({ round, stage, eligible, target }) => ({
+    round,
+    stage,
+    ballots: [{ seat: h.input.seat, eligible, target }],
+    pkCandidates: [],
+  }));
+}
+
+test('本局错误自述逐轮核对首投、复投、相对日期和不存在的复投', () => {
+  const h = validator();
+  selfVotes(h);
+  for (const text of [
+    '第三轮我首投4、复投11，当时担心误出守卫。',
+    '昨天首投、复投我都投11，第三天投4。',
+    '第二轮我首投11。',
+    '第三天我复投四号。',
+    '昨天我弃票了。',
+    '昨天我没有投票资格。',
+  ])
+    assert.equal(h.issues(text)[0]?.rule, 'SPEECH_SELF_VOTE', text);
+  h.input.round = 4;
+  assert.equal(h.issues('昨天首投、复投我都投11，第三天投4。')[0]?.rule, 'SPEECH_SELF_VOTE');
+  for (const text of [
+    '第二轮我首投4、PK改投11。第三轮我首投4。第四轮我投10。',
+    '昨天我投10。前天我首投四号。',
+    '第三轮我投4，明天我想投11。',
+    '第三轮我没投11。',
+    '第三轮他首投4、复投11。',
+    '8号第三轮首投4、复投11。',
+    '8第三轮首投4、复投11。',
+    '8号说我第三轮复投11。',
+    '如果第三轮我复投11，就会改写结果。',
+    '第三轮我复投11了吗？',
+    '“第三轮我复投11。”这句话记错了。',
+    '第五轮我准备投11。',
+    '昨天复投，1从投我转投11，2从投11转投我。',
+    '8、9、10昨天复投了11，现在请重新比较我和4的身份发言，也说清楚昨天为什么继续投11。',
+    '昨天我投10号，之前首投、复投都投11号。',
+    '再加上我前天PK亲自指出过4突然改变对我的排序，这些疑点一直存在，所以最后投4。',
+    '我是预言家，第三夜查验11号是狼人。',
+  ]) {
+    h.input.round = 5;
+    assert.deepEqual(h.issues(text), [], text);
+  }
+});
+
+test('历史发言中的多轮枚举和他人主语不归入本人单票', () => {
+  const h = validator();
+  selfVotes(h);
+  for (const text of [
+    '我三轮投票分别投了9、11、7，票型记录也对得上。',
+    '我的四票分别投了9、11、7、1。',
+    '今天先听2号回应，再看1、3、6能否把自己昨天投5的依据补清楚。',
+    '票型大家记准，二、三、四、八、九、十、十一、十二投我，五、六和我投四，一号单投十二。',
+    '他自己也承认，后置位没有增加新依据，最后却改投七号。',
+    '把1号记进投6的人里，是我记错了，1号实际投10，这里纠正。',
+    '今天我发言时把3号排在1号前面，后来重新想了想，3号质疑我为什么用同样的理由投5却反过来怀疑他。',
+  ])
+    assert.deepEqual(h.issues(text), [], text);
+  assert.equal(h.issues('第三轮我投的是11。')[0]?.rule, 'SPEECH_SELF_VOTE');
+  assert.deepEqual(h.issues('第三轮我投的是4。'), []);
+});
+
+test('真实PK发言保留拉票意向和跨天票型枚举', () => {
+  const h = validator();
+  h.input.seat = 8;
+  h.input.round = 3;
+  h.input.speechTurn.stage = 'pk';
+  h.input.selfVoteHistory = [
+    { round: 1, stage: 'initial', eligible: true, target: 6 },
+    { round: 2, stage: 'initial', eligible: true, target: 9 },
+    { round: 3, stage: 'initial', eligible: true, target: 3 },
+  ];
+  for (const text of [
+    '我的疑点和底牌都交了，请大家复投3。',
+    '我前两天投6、9的票型和当时公开信息完全一致。',
+    '我底牌平民，前两天分别投6、9，今天首投3。',
+  ])
+    assert.deepEqual(h.issues(text), [], text);
+  assert.equal(h.issues('今天我复投3。')[0]?.rule, 'SPEECH_SELF_VOTE');
+  h.input.selfVoteHistory.push({ round: 3, stage: 'pk', eligible: false, target: null });
+  assert.deepEqual(h.issues('我底牌平民，前两天投6、9，今天首投3，复投没有资格。'), []);
+  h.input.selfVoteHistory.at(-1).eligible = true;
+  assert.equal(h.issues('今天我复投没有资格。')[0]?.rule, 'SPEECH_SELF_VOTE');
+});
+
+test('本人票型兼容旧上下文并区分弃票、无资格与未完成投票', () => {
+  const h = validator();
+  selfVotes(h);
+  delete h.input.selfVoteHistory;
+  assert.equal(h.issues('第三轮我复投11。')[0]?.rule, 'SPEECH_SELF_VOTE');
+  h.input.selfVoteHistory = [
+    { round: 2, stage: 'initial', eligible: true, target: null },
+    { round: 2, stage: 'pk', eligible: false, target: null },
+  ];
+  for (const text of ['第二轮我首投弃票。', '第二轮PK我没有投票资格。'])
+    assert.deepEqual(h.issues(text), [], text);
+  for (const text of ['第二轮我首投4。', '第二轮PK我弃票。'])
+    assert.equal(h.issues(text)[0]?.rule, 'SPEECH_SELF_VOTE', text);
+  h.input.selfVoteHistory = [];
+  h.input.voteHistory = [];
+  assert.deepEqual(h.issues('今天我投11。'), []);
+});
+
+test('私有通知逐项绑定查验目标和结果，兼容同句介绍、跨夜及混合通知', () => {
+  const h = validator();
+  h.input.seat = 3;
+  h.input.role = '预言家';
+  h.input.privateHistory = [
+    { round: 1, type: 'seer-action', data: { target: 8, result: '好人' } },
+    { round: 2, type: 'seer-action', data: { target: 6, result: '狼人' } },
+    { round: 2, type: 'witch-observation', data: { target: 10, victimVisible: true } },
+  ];
+  for (const text of [
+    '系统通知我8号是好人，6号是狼人。',
+    '我是3号，系统通知我8号是好人。',
+    '系统通知我8号是好人和6号是狼人。',
+    '系统通知我第一夜8号是好人，第二夜6号是狼人。',
+    '系统通知我第一夜8号是好人和第二夜6号是狼人。',
+    '系统通知我8号是好人，刀口是10号。',
+    '系统通知我8号是好人，而6号说8号是狼人。',
+    '系统通知我8号是好人，我判断6号是好人。',
+    '系统通知我8号是好人，而6号说8号是狼人，系统又告诉我6号是狼人。',
+  ])
+    assert.deepEqual(h.issues(text), [], text);
+  for (const text of [
+    '系统通知我8号是狼人，6号是好人。',
+    '我是3号，系统通知我9号是好人。',
+    '系统通知我8号是好人，6号是好人。',
+    '系统通知我第一夜6号是狼人。',
+    '系统通知我8号是好人，刀口是9号。',
+    '系统通知我8号是好人，而6号说8号是狼人，系统又告诉我6号是好人。',
+  ])
+    assert.equal(h.issues(text)[0]?.rule, 'SPEECH_PRIVATE_SOURCE', text);
+});
+
+test('本人回应顺序跨普通发言、PK及遗言核对，主观动机与未来回应保留', () => {
+  const h = validator();
+  h.input.seat = 7;
+  h.input.speechTurn.isLastSpeaker = false;
+  h.input.speeches = [
+    ...[7, 8, 9, 10, 11, 12, 1, 2, 3, 4].map((seat, i) => ({
+      seat,
+      round: 2,
+      pk: false,
+      sequence: i + 1,
+      text: seat === 4 ? '我是守卫' : '公开发言',
+    })),
+    { seat: 4, round: 2, pk: true, sequence: 11, text: 'PK发言' },
+    { seat: 11, round: 2, pk: true, sequence: 12, text: 'PK发言' },
+  ];
+  for (const text of [
+    '昨天4号跳守卫后，我又回应了他。',
+    '昨天4号跳守卫后，我还有发言机会，选择了隐藏身份。',
+  ])
+    assert.equal(h.issues(text)[0]?.rule, 'SPEECH_OPPORTUNITY', text);
+  for (const text of [
+    '没有立刻拍身份，是想留住守卫，也想继续听他怎么解释。',
+    '昨天4号跳守卫后，我没有发言机会。',
+    '昨天4号跳守卫后，我当时没有发言机会。',
+    '昨天4号跳守卫后，我想回应他。',
+    '如果昨天4号跳守卫后，我还有发言机会，就会回应。',
+    '昨天4号跳守卫后，我还有发言机会吗？',
+    '明天4号跳守卫后，我再回应。',
+  ])
+    assert.deepEqual(h.issues(text), [], text);
+  h.input.speeches.push({ seat: 7, round: 2, pk: true, sequence: 13, text: '实际PK回应' });
+  assert.deepEqual(h.issues('昨天4号跳守卫后，我又回应了他。'), []);
+  assert.deepEqual(h.issues('昨天4号跳守卫后，我还有发言机会。'), []);
+  h.input.speeches[12] = { seat: 7, round: 2, lastWords: true, sequence: 13, text: '遗言回应' };
+  assert.deepEqual(h.issues('昨天4号跳守卫后，我又回应了他。'), []);
+});
+
+test('新诊断规则保留可复核轮次和席位并过滤原始内容', () => {
+  for (const rule of ['SPEECH_SELF_VOTE', 'SPEECH_OPPORTUNITY']) {
+    const result = safeEntry({
+      event: 'validation_failed',
+      code: 'INVALID_AGENT_RESPONSE',
+      validation: {
+        version: 1,
+        rule,
+        roomSize: 12,
+        issues: [{ rule, round: 3, stage: 'pk', relatedSeats: [4, 7], speech: 'private-data' }],
+      },
+    });
+    assert.equal(result.validation?.rule, rule);
+    assert.equal(result.validation.issues[0].round, 3);
+    assert.doesNotMatch(JSON.stringify(result), /private-data/);
+  }
+});
+
+for (const count of [6, 12]) {
+  test(`${count}人发言机会含普通、PK和遗言并明确区分PK发言与投票资格`, () => {
+    const { context } = setup(new Map(), false);
+    const read = (code) => vm.runInContext(code, context);
+    read(`reset(${count});game.start();game.round=3;game.phase='discussion';game.speechOrder=[0,1];
+      game.speechHistory=[
+        {id:0,round:2,pk:false,text:'前置位'},
+        {id:3,round:2,pk:false,text:'最后跳守'},
+        {id:0,round:2,pk:true,text:'PK回应'},
+        {id:0,round:2,lastWords:true,text:'遗言回应'}
+      ];
+      game.voteHistory=[
+        {round:2,stage:'initial',ballots:[],pkCandidates:[1,4]},
+        {round:2,stage:'pk',ballots:[{seat:1,eligible:false,target:null}],pkCandidates:[1,4]}
+      ];globalThis.built=buildAgentContext(0,'speech');`);
+    const built = JSON.parse(read('JSON.stringify(built)'));
+    assert.deepEqual(built.speechOpportunities, [
+      {
+        round: 2,
+        completedTurns: [
+          { sequence: 1, stage: 'discussion' },
+          { sequence: 3, stage: 'pk' },
+          { sequence: 4, stage: 'lastWords' },
+        ],
+        currentTurn: null,
+        pkCandidates: [1, 4],
+        pkVoteEligible: false,
+      },
+      {
+        round: 3,
+        completedTurns: [],
+        currentTurn: { stage: 'discussion', afterSequence: 4 },
+        pkCandidates: [],
+        pkVoteEligible: null,
+      },
+    ]);
+    assert.match(
+      read(`agentMessages(0,profiles[0],'speech',built)[0].content`),
+      /context.speechOpportunities/,
+    );
+    read(
+      'built.speechOpportunities[0].completedTurns[0].sequence=99;built.speechOpportunities[0].pkCandidates.push(6)',
+    );
+    assert.equal(read('game.context(0).speeches[0].sequence'), 1);
+    assert.equal(read('game.voteHistory[0].pkCandidates.length'), 2);
+  });
+}
+
+test('正确的多项通知在正常入口只请求一次并传播给下一席', async (t) => {
+  const h = speechPipeline(t, { size: 12, actors: [0, 1] });
+  h.read(`game.privateHistory[0]=[
+    {round:1,type:'seer-action',data:{target:8,result:'好人'}},
+    {round:2,type:'seer-action',data:{target:6,result:'狼人'}}
+  ];`);
+  const running = h.start();
+  await until(() => h.chat.length === 1);
+  h.chat[0].speech('我是1号，系统通知我8号是好人，6号是狼人。');
+  await until(() => h.chat.length === 2 && h.playbacks.length === 1);
+  const next = JSON.parse(h.chat[1].body.messages[1].content).context;
+  assert.equal(next.speeches.at(-1).text, '我是1号，系统通知我8号是好人，6号是狼人。');
+  assert.equal(next.speechOpportunities[0].currentTurn.afterSequence, 1);
+  assert.equal(h.events.length, 0);
+  h.chat[1].speech('我会结合公开信息判断。');
+  h.playbacks[0].finish();
+  await until(() => h.playbacks.length === 2);
+  h.playbacks[1].finish();
+  await running;
+  assert.equal(h.chat.length, 2);
+});
+
+test('新增事实错误共用一次重写预算，再次失败后暂停，重试采用修正正文', async (t) => {
+  const h = speechPipeline(t, { size: 12, actors: [0] });
+  h.read(`game.round=2;game.voteHistory=[{round:1,stage:'initial',ballots:[{seat:1,eligible:true,target:4}],pkCandidates:[]}];
+    game.speechHistory=[{id:7,round:1,pk:false,text:'指出问题'}];`);
+  const running = h.start();
+  await until(() => h.chat.length === 1);
+  h.chat[0].speech('昨天我投11。');
+  await until(() => h.chat.length === 2);
+  assert.equal(h.events[0].validation.rule, 'SPEECH_SELF_VOTE');
+  h.chat[1].speech('昨天8号指出问题后，我又回应了他。');
+  await until(() => h.read('!!apiWaiting'));
+  assert.equal(h.events[1].validation.rule, 'SPEECH_OPPORTUNITY');
+  assert.equal(h.read('game.speechHistory.length'), 1);
+  assert.equal(h.playbacks.length, 0);
+  h.read('retryAPI()');
+  await until(() => h.chat.length === 3);
+  h.chat[2].speech('昨天我投4号，当时没有后续发言机会。');
+  await until(() => h.playbacks.length === 1);
+  h.playbacks[0].finish();
+  await running;
+  assert.equal(h.read('game.speechHistory.length'), 2);
+  assert.equal(h.read('transcript.length'), 1);
+});
+
+function reviewedSpeech(reply, speech, claims = [], declarations = []) {
+  const facts = require('./speech-facts.js');
+  const context = JSON.parse(
+    reply.body.messages.findLast((message) => message.role === 'user').content,
+  ).context;
+  const action = { speakerSeat: context.seat, speech, claims: declarations };
+  const speechAudit = facts.audit(action, context, { claims, uncertainties: [] });
+  reply.reply({
+    ok: true,
+    status: 200,
+    json: async () => ({
+      choices: [{ message: { content: JSON.stringify(action) } }],
+      speechAudit,
+    }),
+  });
+  return { action, speechAudit, context };
+}
+function followingClaim(text, context) {
+  return {
+    text,
+    kind: 'remaining_turns',
+    source: 'official',
+    certainty: 'certain',
+    round: context.round,
+    stage: context.speechTurn.stage,
+    subjectSeat: context.seat,
+    targetSeat: null,
+    value: 'has_following',
+    affirmed: true,
+    evidenceRefs: ['current-turn'],
+  };
+}
+
+test('真实发言入口独立核验漏报事实，定点修订后再核验并采用', async (t) => {
+  const h = speechPipeline(t, { actors: [0] });
+  const running = h.start();
+  await until(() => h.chat.length === 1);
+  assert.equal(h.chat[0].body.action.speechProtocolVersion, 1);
+  const context = JSON.parse(
+    h.chat[0].body.messages.findLast((message) => message.role === 'user').content,
+  ).context;
+  assert.equal(context.factCatalog.version, 1);
+  const bad = '我怀疑2号，我等其他人发言以后再决定投谁。';
+  reviewedSpeech(h.chat[0], bad, [followingClaim('我等其他人发言以后再决定投谁', context)]);
+  await until(() => h.chat.length === 2);
+  assert.equal(h.playbacks.length, 0);
+  assert.equal(h.events[0].validation.issues[0].rule, 'SPEECH_REMAINING_TURNS');
+  assert.equal(h.events[0].speechAudit.speech, bad);
+  const correction = h.chat[1].body.messages[0].content;
+  assert.match(correction, /保留其余推理、身份策略、怀疑对象及当前投票意向/);
+  assert.match(correction, /我怀疑2号/);
+  assert.match(correction, /current-turn/);
+  const good = '我怀疑2号，结合现有信息我投2号。';
+  reviewedSpeech(h.chat[1], good);
+  await until(() => h.playbacks.length === 1);
+  assert.equal(h.playbacks[0].text, good);
+  h.playbacks[0].finish();
+  await running;
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.ok(h.events.some((entry) => entry.code === 'ACTION_VALIDATED'));
+  const accepted = h.events.find((entry) => entry.code === 'ACTION_VALIDATED');
+  assert.equal(accepted.speechAudit.speech, good);
+  assert.deepEqual(accepted.speechAudit.issues, []);
+});
+
+test('结构化发言没有复核结果时暂停，支持手动重试', async (t) => {
+  const h = speechPipeline(t, { actors: [0] });
+  const running = h.start();
+  await until(() => h.chat.length === 1);
+  h.chat[0].reply({
+    ok: true,
+    status: 200,
+    json: async () => ({
+      choices: [
+        {
+          message: {
+            content: JSON.stringify({ speakerSeat: 1, speech: '我怀疑2号。', claims: [] }),
+          },
+        },
+      ],
+    }),
+  });
+  await until(() => h.read('apiWaiting?.code==="SPEECH_REVIEW_INVALID"'));
+  assert.equal(h.chat.length, 1);
+  assert.equal(h.playbacks.length, 0);
+  assert.equal(h.read('apiWaiting.code'), 'SPEECH_REVIEW_INVALID');
+  h.read("handleAPIWaitCommand('retry-api')");
+  await until(() => h.chat.length === 2);
+  reviewedSpeech(h.chat[1], '我怀疑2号。');
+  await until(() => h.playbacks.length === 1);
+  h.playbacks[0].finish();
+  await running;
+});
+
+test('客户端重算核验结果，服务返回错误的空问题列表也不能放行矛盾', () => {
+  const facts = require('./speech-facts.js');
+  const h = validator();
+  const action = { speakerSeat: 6, speech: '我等其他人发言以后再决定投谁。', claims: [] };
+  const report = facts.audit(action, h.input, {
+    claims: [followingClaim(action.speech, h.input)],
+    uncertainties: [],
+  });
+  report.issues = [];
+  h.context.structuredAction = action;
+  h.context.structuredReport = report;
+  assert.throws(
+    () =>
+      h.read(
+        'validateSpeechFacts(structuredAction,inputContext,structuredAction.speech,structuredReport)',
+      ),
+    (error) => error.validation.issues[0].rule === 'SPEECH_REMAINING_TURNS',
+  );
+  h.context.structuredReport = { ...report, speech: '另一份正文' };
+  assert.throws(
+    () =>
+      h.read(
+        'validateSpeechFacts(structuredAction,inputContext,structuredAction.speech,structuredReport)',
+      ),
+    (error) => error.code === 'SPEECH_REVIEW_INVALID',
+  );
 });

@@ -45,6 +45,7 @@ Object.values(require('./soundfx.js').musicTracks).forEach((file) => allowed.add
 [
   'avatar.js',
   'agent-request.js',
+  'speech-facts.js',
   'workshop-auto-ui.js',
   'workshop-auto.css',
   'recording-surface.js',
