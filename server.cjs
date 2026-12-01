@@ -166,7 +166,7 @@ function validateChat(body) {
         !['狼人', '守卫', '预言家', '女巫', '猎人', '平民'].includes(body.action.role)) ||
       (body.action.speechProtocolVersion !== undefined &&
         (body.action.task !== 'speech' ||
-          body.action.speechProtocolVersion !== SpeechFacts.VERSION)) ||
+          ![1, SpeechFacts.VERSION].includes(body.action.speechProtocolVersion))) ||
       !Number.isInteger(body.action.seat) ||
       body.action.seat < 1 ||
       body.action.seat > 12 ||
@@ -416,7 +416,7 @@ async function executeChat(body, options, controller, onRequest = () => {}) {
     }
     validateChat(body);
     body = await options.resolveCredential(body);
-    if (gameAction && body.action?.speechProtocolVersion === SpeechFacts.VERSION) {
+    if (gameAction && [1, SpeechFacts.VERSION].includes(body.action?.speechProtocolVersion)) {
       const userMessage = body.messages.findLast((message) => message.role === 'user');
       try {
         speechContext = JSON.parse(userMessage?.content).context;
@@ -533,16 +533,12 @@ async function executeChat(body, options, controller, onRequest = () => {}) {
     log('response_received', undefined, {
       assistantResponse: diagnostic?.assistantResponse ?? result.choices[0].message.content,
     });
-    if (
-      gameAction &&
-      body.action?.task === 'speech' &&
-      body.action.speechProtocolVersion === SpeechFacts.VERSION
-    ) {
+    if (gameAction && body.action?.task === 'speech' && speechContext) {
       let action;
       try {
         action = AgentRequest.parseActionJSON(result.choices[0].message.content);
       } catch {
-        /* The client handles malformed action JSON through its existing correction flow. */
+        /* The client handles malformed action JSON through its correction flow. */
       }
       if (
         action &&
@@ -551,55 +547,12 @@ async function executeChat(body, options, controller, onRequest = () => {}) {
         action.speech.trim() &&
         Limits.unicodeLength(action.speech) <= Limits.SPEECH_CHAR_LIMIT
       ) {
-        const reviewContext = SpeechFacts.reviewMessages(action, speechContext);
-        const reviewBody = AgentRequest.responsesBody({
-          model: body.model,
-          messages: reviewContext,
-          reasoning_effort: body.reasoningEffort,
-          actionTask: 'speech',
-          speechProtocolVersion: SpeechFacts.VERSION,
-          speechReview: true,
-        });
-        log('speech_review_started', undefined, { reviewContext });
-        const reviewUpstream = await options.gameFetchImpl(endpoint, {
-          method: 'POST',
-          redirect: 'error',
-          signal: controller.signal,
-          timeoutMs: requestTimeoutMs,
-          headers: {
-            'Content-Type': 'application/json',
-            ...(body.apiKey ? { Authorization: 'Bearer ' + body.apiKey.trim() } : {}),
-          },
-          body: JSON.stringify(reviewBody),
-        });
-        httpStatus = reviewUpstream.status;
-        const reviewData = await readUpstream(reviewUpstream, controller);
-        if (!reviewUpstream.ok)
-          throw upstreamError(reviewUpstream.status, reviewData, body.reasoningEffort);
-        if (controller.signal.aborted)
-          throw Object.assign(Error('Cancelled'), { name: 'AbortError' });
-        let reviewResponse = assistantOutputText(reviewData);
-        try {
-          reviewResponse = AgentRequest.responseText(reviewData);
-          result.speechAudit = SpeechFacts.audit(
-            action,
-            speechContext,
-            AgentRequest.parseActionJSON(reviewResponse),
-          );
-        } catch (error) {
-          log('speech_review_received', error.code || 'SPEECH_REVIEW_INVALID', { reviewResponse });
-          if (error instanceof AgentRequest.ResponseError) throw error;
-          throw new ApiError(
-            502,
-            'SPEECH_REVIEW_INVALID',
-            error.code === 'SPEECH_REVIEW_INVALID'
-              ? error.message
-              : '正文语义复核未返回完整结构化结果，请重试当前发言。',
-          );
-        }
-        log('speech_review_received', undefined, {
-          reviewResponse,
+        const generationDurationMs = Date.now() - startedAt;
+        result.speechAudit = SpeechFacts.localAudit(action, speechContext);
+        log('speech_local_checked', undefined, {
           speechAudit: result.speechAudit,
+          generationDurationMs,
+          validationDurationMs: result.speechAudit.validationDurationMs,
         });
       }
     }

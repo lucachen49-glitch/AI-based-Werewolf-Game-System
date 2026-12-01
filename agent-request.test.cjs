@@ -556,26 +556,25 @@ test('猎人 Responses Schema 要求明确目标，允许合法存活座号或�
   }
 });
 
-test('结构化发言和独立复核使用各自完整的严格输出约束', () => {
+test('本地校验协议沿用单次结构化发言输出并兼容旧协议', () => {
   const facts = require('./speech-facts.js');
-  const options = {
-    model: 'test-model',
-    messages: [{ role: 'user', content: '{}' }],
-    actionTask: 'speech',
-    speechProtocolVersion: 1,
-  };
-  const speech = Agent.responsesBody(options);
-  assert.deepEqual(speech.text.format.schema.required, ['speakerSeat', 'speech', 'claims']);
-  assert.deepEqual(speech.text.format.schema.properties.claims.items, facts.claimSchema);
-  assert.equal(speech.text.format.strict, true);
-  const review = Agent.responsesBody({ ...options, speechReview: true });
-  assert.equal(review.text.format.name, 'werewolf_speech_review');
-  assert.deepEqual(review.text.format.schema, facts.reviewSchema);
-  assert.equal(review.store, false);
-  assert.equal(review.max_output_tokens, 25000);
+  for (const speechProtocolVersion of [1, facts.VERSION]) {
+    const speech = Agent.responsesBody({
+      model: 'test-model',
+      messages: [{ role: 'user', content: '{}' }],
+      actionTask: 'speech',
+      speechProtocolVersion,
+    });
+    assert.deepEqual(speech.text.format.schema.required, ['speakerSeat', 'speech', 'claims']);
+    assert.deepEqual(speech.text.format.schema.properties.claims.items, facts.claimSchema);
+    assert.equal(speech.text.format.strict, true);
+    assert.equal(speech.text.format.name, 'werewolf_speech');
+    assert.equal(speech.store, false);
+    assert.equal(speech.max_output_tokens, 25000);
+  }
   assert.deepEqual(
-    Agent.responsesBody({ ...options, speechProtocolVersion: undefined }).text.format.schema
-      .required,
+    Agent.responsesBody({ model: 'test-model', messages: [], actionTask: 'speech' }).text.format
+      .schema.required,
     ['speakerSeat', 'speech'],
   );
 });

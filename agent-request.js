@@ -65,7 +65,6 @@
     allowedTargets,
     nightOptions,
     speechProtocolVersion,
-    speechReview = false,
   }) {
     const body = {
       model: model.trim(),
@@ -96,14 +95,10 @@
           },
         },
       };
-    if (actionTask === 'speech' && speechProtocolVersion === SpeechFacts.VERSION) {
+    if (actionTask === 'speech' && [1, SpeechFacts.VERSION].includes(speechProtocolVersion)) {
       const format = body.text.format;
       format.schema.properties.claims = { type: 'array', items: SpeechFacts.claimSchema };
       format.schema.required.push('claims');
-      if (speechReview) {
-        format.name = 'werewolf_speech_review';
-        format.schema = SpeechFacts.reviewSchema;
-      }
     }
     if (actionTask === 'vote' || actionTask === 'hunter') {
       const targetSchema = Array.isArray(allowedTargets)

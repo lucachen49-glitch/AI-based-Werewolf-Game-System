@@ -826,7 +826,7 @@ function buildAgentContext(id, task, extra = {}, state = game) {
       };
     });
     if (lastWords) context.lastWords = true;
-    context.factCatalog = NightfallSpeechFacts.catalog(context);
+    context.factCatalog = NightfallSpeechFacts.catalog(context, true);
   }
   if (task === 'night' && state.players[id].role === '狼人' && extra.firstRoundChoices) {
     context.firstRoundChoices = state
@@ -1044,466 +1044,37 @@ function validateAgentDecision(id, task, text, context, extra = {}) {
   };
 }
 
-function speechSeatNumber(value) {
-  return /^\d+$/u.test(value)
-    ? Number(value)
-    : '一 二 三 四 五 六 七 八 九 十 十一 十二'.split(' ').indexOf(value) + 1;
-}
-
-function unquotedSpeech(speech) {
-  return speech.normalize('NFKC').replace(/“[^”]*”|「[^」]*」|『[^』]*』|"[^"\n]*"/gu, '');
+function speechFactIssues(speech, context) {
+  return NightfallSpeechFacts.speechFactIssues(speech, context);
 }
 
 function hasWrongSpeechSeat(speech, context) {
-  const text = unquotedSpeech(speech).trimStart();
-  const claims = [
-    ...text.matchAll(
-      /(?:^|[，,。！？!?\n])\s*(?:我\s*(?:(?:才是|就是|是)\s*)?|这里是\s*|这边是\s*|现在是\s*)第?\s*(\d{1,2}|十[一二]?|[一二三四五六七八九])\s*号(?:玩家)?/gu,
-    ),
-  ];
-  const bareClaim = text.match(/^(\d{1,2}|十[一二]?|[一二三四五六七八九])\s*号(?:玩家)?/u);
-  if (bareClaim) claims.push(bareClaim);
-  for (const claim of claims) {
-    const seat = speechSeatNumber(claim[1]);
-    if (seat === context.seat) continue;
-    const rest = text.slice(claim.index + claim[0].length).trimStart();
-    const claimedName = context.players
-      .find((player) => player.seat === seat)
-      ?.name.normalize('NFKC');
-    const delimiter = /^(?:$|[,.!?;:、。！？…])/u;
-    const hasName =
-      claimedName &&
-      rest.startsWith(claimedName) &&
-      delimiter.test(rest.slice(claimedName.length).trimStart());
-    if (claim === bareClaim) {
-      // A bare seat label needs a self-introduction and cannot simply address another player.
-      if (/我(?:先)?(?:回应|回答|问|请问)[你您]/u.test(rest)) continue;
-      if (
-        (hasName || delimiter.test(rest)) &&
-        /^[\s\S]{0,16}?[，,。:：]\s*我(?:来|先(?:说|讲|回应)|接着|开始|本轮(?:想|先)|这轮(?:想|先))/u.test(
-          rest,
-        )
-      )
-        return true;
-    } else if (delimiter.test(rest) || hasName) return true;
-  }
-  return false;
+  return NightfallSpeechFacts.hasWrongSpeechSeat(speech, context);
 }
 
-function speechRoundReference(text, currentRound) {
-  const markers = [
-    ...text.matchAll(
-      /第(\d{1,2}|十[一二]?|[一二三四五六七八九])(?:轮|天|夜)|前天|前两轮|昨天|昨日|上一轮|上轮|首夜|第一晚|今天|本轮|这轮|昨夜|昨晚|今夜|今晚/gu,
-    ),
-  ];
-  const last = markers.at(-1);
-  if (!last) return null;
-  if (last[1]) return speechSeatNumber(last[1]);
-  if (/前天|前两轮/u.test(last[0])) return currentRound - 2;
-  if (/昨天|昨日|上一轮|上轮/u.test(last[0])) return currentRound - 1;
-  return /首夜|第一晚/u.test(last[0]) ? 1 : currentRound;
-}
-
-function selfVoteFactIssues(sentence, context) {
-  const history =
-    context.selfVoteHistory ??
-    (context.voteHistory || []).flatMap((record) => {
-      const ballot = record.ballots.find((entry) => entry.seat === context.seat);
-      return ballot ? [{ round: record.round, stage: record.stage, ...ballot }] : [];
-    });
-  if (/(?:号|他|她|你)[^，,]{0,6}(?:说|声称|认为|怀疑|质疑|追问|指出|问)/u.test(sentence))
-    return [];
-  const number = '(\\d{1,2}|十[一二]?|[一二三四五六七八九])';
-  const stages = '(?:首投|初投|复投|重投|PK(?:投票)?)';
-  const action = new RegExp(
-    '(' +
-      stages +
-      '(?:[、和与及]' +
-      stages +
-      ')*(?:我|本人)?(?:都|也)?(?:改投|投(?:的是|是|了|给|向)?|是|选择)?|改投|投(?:的是|是|了|给|向)?)' +
-      '(?:我|本人)?(?:都|也|已经)?\\s*' +
-      number +
-      '(?:号)?|' +
-      '(' +
-      stages +
-      ')?(?:我|本人)?(?:都|也)?(弃票|没有投票资格|无投票资格|没资格投票|没有资格|没资格)',
-    'giu',
-  );
-  const issues = [];
-  let previousRound = context.round;
-  for (const claim of sentence.matchAll(action)) {
-    const prefix = sentence.slice(0, claim.index);
-    const scope = prefix + claim[0].slice(0, claim[0].length - (claim[2]?.length || 0));
-    const subjects = [
-      ...scope.matchAll(
-        /我(?=都|也|首投|复投|PK|投)|(?<![投给向对和])我(?!和|与)|本人|他|她|你|(\d{1,2}|十[一二]?|[一二三四五六七八九])号?(?=第|昨天|昨日|首投|初投|复投|PK|(?:实际|单|最后|最终|也|都|却)*投|从)/giu,
-      ),
-    ];
-    const subject = subjects.at(-1);
-    if (
-      !subject ||
-      (!/我|本人|自己/u.test(subject[0]) && speechSeatNumber(subject[1]) !== context.seat)
-    )
-      continue;
-    const clausePrefix = prefix.split(/[，,]/u).at(-1);
-    if (
-      /明天|下一轮|下轮|下一天|准备|打算|暂定|暂时|原计划|接下来|将|会|想|希望|建议|倾向|请|请求|呼吁|没有|没|未|不是|并非/u.test(
-        clausePrefix,
-      )
-    )
-      continue;
-    // A multi-round list does not assign its first target to the current round.
-    if (/分别\s*$|前两天|前几天|前几轮|这几轮/u.test(clausePrefix)) continue;
-    const localRound = speechRoundReference(clausePrefix, context.round);
-    if (localRound === null && /之前|此前|早先|那次|当时/u.test(clausePrefix)) continue;
-    const round = localRound ?? previousRound;
-    previousRound = round;
-    const records = history.filter((entry) => entry.round === round);
-    if (!records.length || round > context.round) continue;
-    const stageText =
-      claim[1] || claim[3] || prefix.match(/(?:首投|初投|复投|重投|PK)(?:我|本人)?$/iu)?.[0] || '';
-    const claimedStages = [];
-    if (/首投|初投/u.test(stageText)) claimedStages.push('initial');
-    if (/PK|复投|重投/iu.test(stageText)) claimedStages.push('pk');
-    if (!claimedStages.length) claimedStages.push(null);
-    const target = claim[2] ? speechSeatNumber(claim[2]) : null;
-    const ineligible = /资格/u.test(claim[4] || '');
-    for (const stage of claimedStages) {
-      const supported = records.some(
-        (entry) =>
-          (!stage || entry.stage === stage) &&
-          (ineligible
-            ? entry.eligible === false
-            : entry.eligible === true && entry.target === target),
-      );
-      if (!supported)
-        issues.push({
-          rule: 'SPEECH_SELF_VOTE',
-          round,
-          stage: stage === 'pk' ? 'pk' : 'discussion',
-        });
-    }
-  }
-  return issues;
-}
-
-function supportsPrivateNotification(statement, context, initialRound = null) {
-  const records = [...(context.privateHistory || [])];
-  if (context.role === '预言家' && !records.some((entry) => entry.type === 'seer-action'))
-    records.push(
-      ...Object.entries(context.checks || {}).map(([target, result]) => ({
-        type: 'seer-action',
-        data: { target: Number(target), result },
-      })),
-    );
-  if (context.role === '狼人' && !records.some((entry) => entry.type === 'wolf-result'))
-    records.push(
-      ...(context.wolfAttackHistory || []).map(({ round, target }) => ({
-        round,
-        type: 'wolf-result',
-        data: { target },
-      })),
-    );
-  let round = initialRound;
-  let privateClaim = true;
-  for (const clause of statement.split(
-    /[，,]|(?=第(?:\d{1,2}|十[一二]?|[一二三四五六七八九])(?:轮|天|夜))/u,
-  )) {
-    if (
-      /(?:系统|主持人)[^，,]{0,16}(?:通知|告诉|提示|告知)(?:过)?我|我[^，,]{0,12}(?:收到|接到)[^，,]{0,12}(?:通知|提示)/u.test(
-        clause,
-      )
-    )
-      privateClaim = true;
-    else if (
-      /^\s*(?:而|但|不过|至于)?(?:我(?:认为|判断|觉得|猜测|推测)|(?:\d{1,2}|十[一二]?|[一二三四五六七八九])号(?:自己|也|却|还)*(?:说|声称|认为|怀疑|质疑)|[他她你](?:自己|也|却|还)*(?:说|声称|认为|怀疑|质疑))/u.test(
-        clause,
-      )
-    )
-      privateClaim = false;
-    if (!privateClaim) continue;
-    round = speechRoundReference(clause, context.round) ?? round;
-    const observations = records.filter(
-      (entry) =>
-        (round === null || entry.round === undefined || entry.round === round) &&
-        ['witch-observation', 'seer-action', 'wolf-result', 'hunter-opportunity'].includes(
-          entry.type,
-        ),
-    );
-    if (
-      /救(?:了|过|下)?我|我被[^，,]{0,10}救|被救|获救|守护成功|守住|守救|同守同救|被守/u.test(
-        clause,
-      )
-    )
-      return false;
-    const check = /查验|验出|金水|查杀|好人|狼人/u.test(clause);
-    const knife = /刀口|狼刀|被刀/u.test(clause);
-    const hunter = /开枪|开枪机会/u.test(clause);
-    if (!check && !knife && !hunter) {
-      if (/私有信息|私下(?:通知|提示)|私密(?:通知|信息)/u.test(clause) && !observations.length)
-        return false;
-      continue;
-    }
-    const seats = [...clause.matchAll(/(\d{1,2}|十[一二]?|[一二三四五六七八九])\s*号/gu)];
-    if (check) {
-      const claims = seats.flatMap((seat, index) => {
-        const start = seat.index + seat[0].length;
-        const tail = clause.slice(start, seats[index + 1]?.index);
-        const result =
-          tail.match(/好人|狼人|金水|查杀/u) ||
-          (/^\s*(?:和|与|、|以及)\s*$/u.test(tail)
-            ? clause.slice(start).match(/好人|狼人|金水|查杀/u)
-            : null);
-        // A seat preceding another check target may identify the speaker of the notification.
-        if (!result && seats[index + 1]) return [];
-        return [{ target: speechSeatNumber(seat[1]), result: result?.[0] }];
-      });
-      if (!claims.length)
-        claims.push({ target: null, result: clause.match(/好人|狼人|金水|查杀/u)?.[0] });
-      if (
-        !claims.every((claim) =>
-          observations.some(
-            (entry) =>
-              entry.type === 'seer-action' &&
-              (claim.target === null || entry.data.target === claim.target) &&
-              (!claim.result ||
-                entry.data.result === (/好人|金水/u.test(claim.result) ? '好人' : '狼人')),
-          ),
-        )
-      )
-        return false;
-    }
-    if (
-      knife &&
-      !observations.some(
-        (entry) =>
-          (entry.type === 'wolf-result' ||
-            (entry.type === 'witch-observation' && entry.data.victimVisible)) &&
-          (!seats.length || entry.data.target === speechSeatNumber(seats.at(-1)[1])),
-      )
-    )
-      return false;
-    if (
-      hunter &&
-      !observations.some((entry) => entry.type === 'hunter-opportunity' && entry.data.canShoot)
-    )
-      return false;
-  }
-  return true;
-}
-
-function speechOpportunityIssues(sentence, context, round) {
-  if (/明天|下一轮|下轮|未来/u.test(sentence)) return [];
-  const relation =
-    /(\d{1,2}|十[一二]?|[一二三四五六七八九])\s*号([^。！？]{0,40}?)(?:之后|以后|后)[，,\s]*我([^。！？]{0,60})/gu;
-  const issues = [];
-  for (const match of sentence.matchAll(relation)) {
-    if (!/说|发言|指出|质疑|问|反驳|提|批评|跳|拍|报/u.test(match[2])) continue;
-    const response = match[3].replace(/[^，,]*(?:没有|没|未|不曾)[^，,]*/gu, '');
-    const claimedResponse =
-      /(?:又|就|随后|接着|然后|已经)[^，,]{0,10}(?:回应|解释|反驳|发言)(?:了|过)|回应了|解释了/u.test(
-        response,
-      );
-    const claimedOpportunity =
-      /(?:还|仍|本来)?有(?:一次|再次|继续)?发言机会|(?:本来|当时)可以(?:继续)?发言/u.test(response);
-    if (!claimedResponse && !claimedOpportunity) continue;
-    if (/^(?:还|也|仍|尚|一直|从来|根本|并|确实|都)*(?:没有|没|未|不曾)/u.test(response)) continue;
-    const seat = speechSeatNumber(match[1]);
-    const speeches = (context.speeches || []).filter((entry) => entry.round === round);
-    const anchorStage = /遗言/u.test(sentence.slice(0, match.index) + match[2])
-      ? 'lastWords'
-      : /PK|复投/iu.test(sentence.slice(0, match.index) + match[2])
-        ? 'pk'
-        : 'discussion';
-    const anchor = speeches.findLastIndex(
-      (entry) =>
-        entry.seat === seat &&
-        (anchorStage === 'lastWords'
-          ? entry.lastWords
-          : !entry.lastWords && !!entry.pk === (anchorStage === 'pk')),
-    );
-    if (anchor < 0) continue;
-    const responded = speeches.slice(anchor + 1).some((entry) => entry.seat === context.seat);
-    const currentOpportunity = round === context.round && !!context.speechTurn;
-    if (!responded && (claimedResponse || !currentOpportunity))
-      issues.push({
-        rule: 'SPEECH_OPPORTUNITY',
-        round,
-        stage: 'discussion',
-        relatedSeats: [seat, context.seat],
-      });
-  }
-  return issues;
-}
-
-function speechFactIssues(speech, context) {
-  const issues = [];
-  const text = unquotedSpeech(speech);
-  const seatToken = '(\\d{1,2}|十[一二]?|[一二三四五六七八九])\\s*号';
-  const uncertain =
-    /如果|假如|假设|要是|也许|可能|或许|难道|是否|会不会|并非|并不|不是|不代表|不能说|我没(?:有)?说/u;
-  for (const sentence of text.match(/[^。！？!?；;\n]+[。！？!?；;]?/gu) || []) {
-    if (!sentence.trim() || uncertain.test(sentence) || /[？?]/u.test(sentence)) continue;
-    const roundMatch = sentence.match(/第(\d{1,2}|十[一二]?|[一二三四五六七八九])(?:轮|天|夜)/u);
-    const round = roundMatch
-      ? speechSeatNumber(roundMatch[1])
-      : /前天|前两轮/u.test(sentence)
-        ? context.round - 2
-        : /昨天|昨日|上一轮|上轮/u.test(sentence)
-          ? context.round - 1
-          : /首夜|第一晚/u.test(sentence)
-            ? 1
-            : context.round;
-    const stage = /遗言/u.test(sentence)
-      ? 'lastWords'
-      : /PK|复投/iu.test(sentence)
-        ? 'pk'
-        : context.speechTurn?.stage || 'discussion';
-    const detail = { round, stage };
-    const asserted = sentence.replace(
-      /[^，,]*(?:没有|没收到|未收到|没得到|未得到|不曾)[^，,]*/gu,
-      '',
-    );
-    const source =
-      /我(?:有|收到|接到|获得|拿到)[^，,]{0,40}(?:私有信息|私下(?:通知|提示)|系统(?:通知|提示)|主持人(?:通知|提示))|(?:系统|主持人)(?:曾经|已经|刚才|私下|明确|直接|亲自|确实|也|还|都|早就|就|向我)*[，,\s]*(?:通知|告诉|提示|告知)(?:过)?我|我[^，,]{0,8}(?:收到|接到)[^，,]{0,12}(?:通知|提示)/u.test(
-        asserted,
-      );
-    const saved = /救(?:了|过|下)?我|我被[^，,]{0,10}救|被救|获救/u.test(asserted);
-    const guarded = /守护成功|守住|守救|同守同救|被守/u.test(asserted);
-    const check =
-      /查验|验出|金水|查杀/u.test(asserted) ||
-      new RegExp(seatToken + '[^，,]{0,8}(?:好人|狼人)', 'u').test(asserted);
-    const knife = /刀口|狼刀|被刀/u.test(asserted);
-    const hunter = /开枪|开枪机会/u.test(asserted);
-    const privateSource = /私有信息|私下(?:通知|提示)|私密(?:通知|信息)/u.test(asserted);
-    if (source && (privateSource || saved || guarded || check || knife || hunter)) {
-      const sourceStart = asserted.search(
-        /我(?:有|收到|接到|获得|拿到)|(?:系统|主持人)(?:曾经|已经|刚才|私下|明确|直接|亲自|确实|也|还|都|早就|就|向我)*[，,\s]*(?:通知|告诉|提示|告知)/u,
-      );
-      if (
-        !supportsPrivateNotification(
-          asserted.slice(Math.max(0, sourceStart)),
-          context,
-          speechRoundReference(asserted.slice(0, Math.max(0, sourceStart)), context.round),
-        )
-      )
-        issues.push({ rule: 'SPEECH_PRIVATE_SOURCE', ...detail });
-    }
-    issues.push(...selfVoteFactIssues(sentence, context));
-    issues.push(...speechOpportunityIssues(sentence, context, round));
-
-    const relation = new RegExp(
-      '(?=' +
-        seatToken +
-        '([^。！？]{0,60}?)(?:之后|以后|后)[，,\\s]*' +
-        seatToken +
-        '([^。！？]{0,80}))',
-      'gu',
-    );
-    for (const match of sentence.matchAll(relation)) {
-      const first = speechSeatNumber(match[1]);
-      const second = speechSeatNumber(match[3]);
-      if (first === second || !/说|发言|指出|质疑|问|反驳|提|批评/u.test(match[2])) continue;
-      const response = match[4].replace(
-        /(?:^|[，,])\s*(?:还|也|仍|尚|一直|从来|根本|并|确实|都)*(?:没有|没|未|不曾)[^，,]*/gu,
-        '',
-      );
-      if (
-        !/(?:又|就|才|随后|接着|然后|却|转而|直接|已经|开始)[^，,]{0,16}(?:说|解释|回应|反驳|改口|转|把|指)|回应了|解释了|改口|转移/u.test(
-          response,
-        )
-      )
-        continue;
-      const speeches = (context.speeches || []).filter(
-        (entry) =>
-          entry.round === round &&
-          (stage === 'lastWords'
-            ? entry.lastWords
-            : !entry.lastWords && !!entry.pk === (stage === 'pk')),
-      );
-      const firstIndex = speeches.findLastIndex((entry) => entry.seat === first);
-      if (
-        firstIndex >= 0 &&
-        !speeches.slice(firstIndex + 1).some((entry) => entry.seat === second)
-      ) {
-        issues.push({ rule: 'SPEECH_CHRONOLOGY', relatedSeats: [first, second], ...detail });
-      }
-    }
-    if (
-      context.speechTurn?.isLastSpeaker &&
-      !/明天|下一轮|下轮|下一天|赛后|未来/u.test(sentence) &&
-      /(?:等(?:听完|听听|待|到)?|听完|听听|根据|结合|看完)[^。！？]{0,16}(?:后续|后面|接下来|剩下|后置位)[^。！？]{0,8}(?:发言|回应|玩家|人)[^。！？]{0,24}再[^。！？]{0,8}(?:决定|定票|判断|投票|看|考虑)/u.test(
-        sentence,
-      )
-    ) {
-      issues.push({ rule: 'SPEECH_REMAINING_TURNS', ...detail });
-    }
-  }
-  return issues.filter(
-    (issue, index) => issues.findIndex((other) => other.rule === issue.rule) === index,
-  );
-}
-
-function validateSpeechFacts(action, context, text, report) {
-  if (Object.hasOwn(action, 'claims') && !report)
-    throw Object.assign(Error('结构化发言缺少正文复核结果，请重试当前发言。'), {
-      code: 'SPEECH_REVIEW_INVALID',
-    });
-  if (report) {
-    if (
-      report.version !== NightfallSpeechFacts.VERSION ||
-      report.seat !== context.seat ||
-      report.round !== context.round ||
-      report.speech !== action.speech ||
-      !Array.isArray(report.claims) ||
-      !Array.isArray(report.warnings)
-    )
-      throw Object.assign(Error('正文复核结果与当前发言不匹配，请重试。'), {
-        code: 'SPEECH_REVIEW_INVALID',
-      });
-    const checked = NightfallSpeechFacts.audit(action, context, {
-      claims: report.claims,
-      uncertainties: report.warnings
-        .filter((warning) => warning.code === 'SEMANTIC_UNCERTAIN')
-        .map(({ text, reason }) => ({ text, reason })),
-    });
-    if (!checked.issues.length) return;
-    const error = actionValidationError(
-      '发言中存在已核实的事实矛盾，请定点修订。',
-      'INVALID_AGENT_RESPONSE',
-      checked.issues[0].rule,
-      'speech',
-      action,
-      context,
-      text,
-    );
-    error.validation.issues = checked.issues;
-    error.speechAudit = checked;
-    error.originalAction = action;
-    throw error;
-  }
-  // Older local services and callers still use the original response contract.
-  const issues = speechFactIssues(action.speech, context);
-  if (hasWrongSpeechSeat(action.speech, context)) issues.unshift({ rule: 'SPEECH_SEAT_MISMATCH' });
-  if (!issues.length) return;
-  const reasons = {
-    SPEECH_SEAT_MISMATCH: '正文自报座号与本人席位不符',
-    SPEECH_PRIVATE_SOURCE: '系统私有通知来源与本人实际可见记录不符',
-    SPEECH_SELF_VOTE: '本人历史投票的轮次、首投复投、投向或投票资格与官方票型不符',
-    SPEECH_OPPORTUNITY: '本人声称的后续回应或发言机会与实际发言记录不符',
-    SPEECH_CHRONOLOGY: '引用的后续回应与实际发言顺序不符',
-    SPEECH_REMAINING_TURNS: '本人已是本批末位，仍声称等待本批后续发言再决定',
-  };
+function validateSpeechFacts(action, context, text) {
+  const checked = NightfallSpeechFacts.localAudit(action, context);
+  if (!checked.issues.length) return checked;
   const error = actionValidationError(
-    issues.map((issue) => reasons[issue.rule]).join('；') + '，请重新生成发言。',
+    '发言中存在已核实的事实矛盾，请定点修订。',
     'INVALID_AGENT_RESPONSE',
-    issues[0].rule,
+    checked.issues[0].rule,
     'speech',
     action,
     context,
     text,
   );
-  error.validation.issues = issues;
+  error.validation.issues = checked.issues.map(
+    ({ rule, round, stage, relatedSeats, evidenceRefs }) => ({
+      rule,
+      round,
+      stage,
+      relatedSeats,
+      evidenceRefs,
+    }),
+  );
+  error.speechAudit = checked;
+  error.originalAction = action;
   throw error;
 }
 
@@ -1543,7 +1114,7 @@ async function requestAgentDecision(id, task, extra, turnEpoch, preparation = nu
       let validationError;
       try {
         action = validateAgentDecision(id, task, text, context, extra);
-        if (task === 'speech') validateSpeechFacts(action, context, text, attempt.speechAudit);
+        if (task === 'speech') attempt.speechAudit = validateSpeechFacts(action, context, text);
         break;
       } catch (error) {
         if (

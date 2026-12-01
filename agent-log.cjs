@@ -10,6 +10,7 @@ const events = new Set([
   'validation_failed',
   'stopped',
   'action_validated',
+  'speech_local_checked',
   'speech_review_started',
   'speech_review_received',
 ]);
@@ -273,7 +274,7 @@ function safeValidation(input) {
 function safeSpeechAudit(input) {
   if (
     !input ||
-    input.version !== 1 ||
+    ![1, 2].includes(input.version) ||
     !Number.isInteger(input.seat) ||
     input.seat < 1 ||
     input.seat > 12 ||
@@ -283,11 +284,14 @@ function safeSpeechAudit(input) {
   )
     return;
   const result = {
-    version: 1,
+    version: input.version,
+    ...(input.method === 'local-rules' ? { method: input.method } : {}),
     seat: input.seat,
     round: input.round,
     speech: scrubText(input.speech).slice(0, 5600),
   };
+  if (Number.isFinite(input.validationDurationMs) && input.validationDurationMs >= 0)
+    result.validationDurationMs = input.validationDurationMs;
   const fields = [
     'text',
     'kind',
@@ -385,6 +389,8 @@ function safeEntry(entry) {
     if (['json_schema', 'json_object', 'text'].includes(entry[field])) result[field] = entry[field];
   }
   for (const field of [
+    'generationDurationMs',
+    'validationDurationMs',
     'responseChars',
     'assistantMessageCount',
     'commentaryMessageCount',

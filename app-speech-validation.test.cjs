@@ -650,7 +650,7 @@ test('正确的多项通知在正常入口只请求一次并传播给下一席',
   const next = JSON.parse(h.chat[1].body.messages[1].content).context;
   assert.equal(next.speeches.at(-1).text, '我是1号，系统通知我8号是好人，6号是狼人。');
   assert.equal(next.speechOpportunities[0].currentTurn.afterSequence, 1);
-  assert.equal(h.events.length, 0);
+  assert.equal(h.events.filter((entry) => entry.event !== 'action_validated').length, 0);
   h.chat[1].speech('我会结合公开信息判断。');
   h.playbacks[0].finish();
   await until(() => h.playbacks.length === 2);
@@ -683,13 +683,13 @@ test('新增事实错误共用一次重写预算，再次失败后暂停，重�
   assert.equal(h.read('transcript.length'), 1);
 });
 
-function reviewedSpeech(reply, speech, claims = [], declarations = []) {
+function localSpeech(reply, speech, declarations = []) {
   const facts = require('./speech-facts.js');
   const context = JSON.parse(
     reply.body.messages.findLast((message) => message.role === 'user').content,
   ).context;
   const action = { speakerSeat: context.seat, speech, claims: declarations };
-  const speechAudit = facts.audit(action, context, { claims, uncertainties: [] });
+  const speechAudit = facts.localAudit(action, context);
   reply.reply({
     ok: true,
     status: 200,
@@ -720,13 +720,13 @@ test('真实发言入口独立核验漏报事实，定点修订后再核验并�
   const h = speechPipeline(t, { actors: [0] });
   const running = h.start();
   await until(() => h.chat.length === 1);
-  assert.equal(h.chat[0].body.action.speechProtocolVersion, 1);
+  assert.equal(h.chat[0].body.action.speechProtocolVersion, 2);
   const context = JSON.parse(
     h.chat[0].body.messages.findLast((message) => message.role === 'user').content,
   ).context;
-  assert.equal(context.factCatalog.version, 1);
+  assert.equal(context.factCatalog.version, 2);
   const bad = '我怀疑2号，我等其他人发言以后再决定投谁。';
-  reviewedSpeech(h.chat[0], bad, [followingClaim('我等其他人发言以后再决定投谁', context)]);
+  localSpeech(h.chat[0], bad);
   await until(() => h.chat.length === 2);
   assert.equal(h.playbacks.length, 0);
   assert.equal(h.events[0].validation.issues[0].rule, 'SPEECH_REMAINING_TURNS');
@@ -736,7 +736,7 @@ test('真实发言入口独立核验漏报事实，定点修订后再核验并�
   assert.match(correction, /我怀疑2号/);
   assert.match(correction, /current-turn/);
   const good = '我怀疑2号，结合现有信息我投2号。';
-  reviewedSpeech(h.chat[1], good);
+  localSpeech(h.chat[1], good);
   await until(() => h.playbacks.length === 1);
   assert.equal(h.playbacks[0].text, good);
   h.playbacks[0].finish();
@@ -748,7 +748,7 @@ test('真实发言入口独立核验漏报事实，定点修订后再核验并�
   assert.deepEqual(accepted.speechAudit.issues, []);
 });
 
-test('结构化发言没有复核结果时暂停，支持手动重试', async (t) => {
+test('结构化发言没有复核报告仍可本地校验并直接采用', async (t) => {
   const h = speechPipeline(t, { actors: [0] });
   const running = h.start();
   await until(() => h.chat.length === 1);
@@ -765,16 +765,14 @@ test('结构化发言没有复核结果时暂停，支持手动重试', async (t
       ],
     }),
   });
-  await until(() => h.read('apiWaiting?.code==="SPEECH_REVIEW_INVALID"'));
-  assert.equal(h.chat.length, 1);
-  assert.equal(h.playbacks.length, 0);
-  assert.equal(h.read('apiWaiting.code'), 'SPEECH_REVIEW_INVALID');
-  h.read("handleAPIWaitCommand('retry-api')");
-  await until(() => h.chat.length === 2);
-  reviewedSpeech(h.chat[1], '我怀疑2号。');
   await until(() => h.playbacks.length === 1);
+  assert.equal(h.chat.length, 1);
+  assert.equal(h.read('apiWaiting'), null);
   h.playbacks[0].finish();
   await running;
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  const accepted = h.events.find((entry) => entry.code === 'ACTION_VALIDATED');
+  assert.equal(accepted.speechAudit.method, 'local-rules');
 });
 
 test('客户端重算核验结果，服务返回错误的空问题列表也不能放行矛盾', () => {
@@ -801,6 +799,6 @@ test('客户端重算核验结果，服务返回错误的空问题列表也不�
       h.read(
         'validateSpeechFacts(structuredAction,inputContext,structuredAction.speech,structuredReport)',
       ),
-    (error) => error.code === 'SPEECH_REVIEW_INVALID',
+    (error) => error.validation.issues[0].rule === 'SPEECH_REMAINING_TURNS',
   );
 });
