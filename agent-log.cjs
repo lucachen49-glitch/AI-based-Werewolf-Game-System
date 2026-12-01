@@ -292,7 +292,10 @@ function safeSpeechAudit(input) {
   };
   if (Number.isFinite(input.validationDurationMs) && input.validationDurationMs >= 0)
     result.validationDurationMs = input.validationDurationMs;
+  if (typeof input.originalSpeech === 'string')
+    result.originalSpeech = scrubText(input.originalSpeech).slice(0, 5600);
   const fields = [
+    'replacement',
     'text',
     'kind',
     'source',
@@ -335,7 +338,7 @@ function safeSpeechAudit(input) {
     typeof value === 'string';
   const cleanValue = (value) =>
     typeof value === 'string' ? scrubText(value).slice(0, 5600) : value;
-  for (const list of ['claims', 'issues', 'warnings', 'checks']) {
+  for (const list of ['claims', 'issues', 'warnings', 'checks', 'repairs']) {
     result[list] = (Array.isArray(input[list]) ? input[list] : []).slice(0, 256).map((item) => {
       const detail = {};
       if (!item || typeof item !== 'object') return detail;
@@ -442,6 +445,14 @@ function safeEntry(entry) {
     if (typeof entry.assistantResponse === 'string')
       result.assistantResponse = scrubText(entry.assistantResponse).slice(0, 2 * 1024 * 1024);
   }
+  if (
+    ['preparation', 'awaiting_upstream_headers', 'reading_upstream_body', 'unknown'].includes(
+      entry.timeoutPhase,
+    )
+  )
+    result.timeoutPhase = entry.timeoutPhase;
+  if (Number.isFinite(entry.timeoutLimitMs) && entry.timeoutLimitMs >= 0)
+    result.timeoutLimitMs = Math.round(entry.timeoutLimitMs);
   if (typeof entry.errorMessage === 'string')
     result.errorMessage = scrubText(entry.errorMessage).slice(0, 2000);
   return result;

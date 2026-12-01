@@ -863,6 +863,97 @@
     );
   }
 
+  function localPublicFacts(speech, context) {
+    const warnings = [];
+    const repairs = [];
+    let correctedSpeech = speech;
+    const number = '(\\d{1,2}|十[一二]?|[一二三四五六七八九])';
+    const votePattern = new RegExp(
+      number +
+        '号(?:玩家)?(?:在)?第' +
+        number +
+        '(?:轮|天)(首投|初投|复投|PK投票)?(?:时)?(?:实际|最终|最后)(?:投了|投给|投向)' +
+        number +
+        '号(?=$|[，,。！？!?；;\\s])',
+      'giu',
+    );
+    for (const sentence of speech.match(/[^。！？!?；;\n]+[。！？!?；;]?/gu) || []) {
+      const clean = unquotedSpeech(sentence);
+      if (
+        /[？?]|如果|假如|假设|要是|可能|也许|或许|没(?:有)?|不是|并非|声称|说|认为|听说/u.test(
+          clean,
+        )
+      )
+        continue;
+      for (const match of clean.matchAll(votePattern)) {
+        if (
+          !sentence.includes(match[0]) ||
+          sentence.indexOf(match[0]) !== sentence.lastIndexOf(match[0])
+        )
+          continue;
+        const seat = speechSeatNumber(match[1]);
+        const round = speechSeatNumber(match[2]);
+        const target = speechSeatNumber(match[4]);
+        if (seat === context.seat || round > context.round) continue;
+        const stage = /复投|PK/iu.test(match[3] || '') ? 'pk' : match[3] ? 'initial' : null;
+        const records = (context.voteHistory || []).filter(
+          (record) => record.round === round && (!stage || record.stage === stage),
+        );
+        if (records.length !== 1) continue;
+        const ballot = records[0].ballots?.find((item) => item.seat === seat);
+        if (
+          !ballot ||
+          ballot.eligible !== true ||
+          !Number.isInteger(ballot.target) ||
+          ballot.target === target
+        )
+          continue;
+        const original = match[0];
+        if (speech.indexOf(original) !== speech.lastIndexOf(original)) continue;
+        const replacement = original.replace(new RegExp(number + '号$', 'u'), ballot.target + '号');
+        const evidenceRef = 'vote-' + round + '-' + records[0].stage + '-' + seat;
+        correctedSpeech = correctedSpeech.replace(original, replacement);
+        repairs.push({
+          text: original,
+          replacement,
+          code: 'PUBLIC_VOTE_CORRECTED',
+          reason: '明确的历史投票与正式票型不一致',
+          evidenceRefs: [evidenceRef],
+        });
+      }
+      const ambiguousVote = clean.match(new RegExp('(?:把票压向|把票推向)' + number + '号', 'u'));
+      if (ambiguousVote)
+        warnings.push({
+          text: ambiguousVote[0],
+          code: 'AMBIGUOUS_VOTE',
+          reason: '表述可能指投票意向或实际投票，请结合公开票型核对',
+        });
+      const today = clean.match(
+        new RegExp(
+          number + '号[^。！？]{0,25}(?:今天|今日|这一轮|这轮)(?:的)?(?:表现|发言|说话)',
+          'u',
+        ),
+      );
+      if (today) {
+        const seat = speechSeatNumber(today[1]);
+        const player = (context.players || []).find((item) => item.seat === seat);
+        const priorLastWords = (context.speeches || []).find(
+          (entry) => entry.seat === seat && entry.lastWords && entry.round < context.round,
+        );
+        if (player?.alive === false && priorLastWords)
+          warnings.push({
+            text: today[0],
+            code: 'ELIMINATED_TODAY_SPEECH',
+            reason: '该玩家此前已发表遗言，当前轮次的表现可能指其他内容，请结合原话核对',
+            evidenceRefs: [
+              speechRef(priorLastWords, (context.speeches || []).indexOf(priorLastWords)),
+            ],
+          });
+      }
+    }
+    return { correctedSpeech, repairs, warnings };
+  }
+
   function localAudit(action, context) {
     const startedAt = Date.now();
     const declarations = Array.isArray(action.claims) ? action.claims : [];
@@ -881,12 +972,42 @@
         text: '',
         reason: '缺少结构化申报，已执行本地正文规则',
       });
-    if (valid.length !== declarations.length)
+    if (valid.length !== declarations.length) {
+      const invalid = declarations
+        .slice(0, 128)
+        .filter((claim) => !validClaim(claim, action.speech, context.players.length));
+      const reasons = [];
+      if (
+        invalid.some(
+          (claim) =>
+            typeof claim?.text !== 'string' ||
+            !claim.text.trim() ||
+            !action.speech.includes(claim.text),
+        )
+      )
+        reasons.push('原文定位无效');
+      if (
+        invalid.some(
+          (claim) =>
+            !claim ||
+            typeof claim !== 'object' ||
+            Object.keys(claim).length !== claimSchema.required.length ||
+            claimSchema.required.some((field) => !Object.hasOwn(claim, field)),
+        )
+      )
+        reasons.push('字段结构无效');
+      if (invalid.length && !reasons.length) reasons.push('字段值或证据引用格式无效');
+      if (declarations.length > 128) reasons.push('申报超过128条');
       report.warnings.push({
         code: 'DECLARATION_INVALID',
         text: '',
-        reason: '部分申报格式或原文定位无效，已执行本地正文规则',
+        reason: reasons.join('、') + '，已执行本地正文规则',
       });
+    }
+    const publicFacts = localPublicFacts(action.speech, context);
+    report.warnings.push(...publicFacts.warnings);
+    report.repairs = publicFacts.repairs;
+    report.correctedSpeech = publicFacts.correctedSpeech;
     const issues = speechFactIssues(action.speech, context);
     if (hasWrongSpeechSeat(action.speech, context))
       issues.unshift({

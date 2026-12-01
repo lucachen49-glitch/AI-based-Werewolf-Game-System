@@ -553,3 +553,67 @@ test('错误申报轮次不会覆盖本地正文定位到的官方票型证据',
   assert.equal(report.issues[0].expected.target, 4);
   assert.deepEqual(report.issues[0].evidenceRefs, ['vote-3-initial-6']);
 });
+
+test('公开票型错误本地提出精确修订，意向、引用和不完整票型不改写', () => {
+  const input = context();
+  input.voteHistory = [
+    { round: 2, stage: 'initial', ballots: [{ seat: 4, target: 3, eligible: true }] },
+  ];
+  const check = (speech) => Facts.localAudit({ speakerSeat: 6, speech, claims: [] }, input);
+  const report = check('4号第二轮实际投了12号。我怀疑他。');
+  assert.equal(report.correctedSpeech, '4号第二轮实际投了3号。我怀疑他。');
+  assert.equal(report.repairs[0].evidenceRefs[0], 'vote-2-initial-4');
+  for (const text of [
+    '4号第二轮倾向投12号。',
+    '“4号第二轮实际投了12号”是他的说法。',
+    '如果4号第二轮实际投了12号，我会怀疑他。',
+    '4号第二轮实际投了12号吗？',
+  ]) {
+    assert.equal(check(text).correctedSpeech, text);
+  }
+  input.voteHistory.push({
+    round: 2,
+    stage: 'pk',
+    ballots: [{ seat: 4, target: 12, eligible: true }],
+  });
+  assert.equal(check('4号第二轮实际投了12号。').repairs.length, 0);
+  assert.equal(check('4号第二轮首投实际投了12号。').correctedSpeech, '4号第二轮首投实际投了3号。');
+});
+
+test('本局模糊票型和已出局玩家当日表现分别提示而保留原文', () => {
+  const input = context();
+  input.round = 2;
+  input.players[7].alive = false;
+  input.speeches.push({ seat: 8, round: 1, lastWords: true, sequence: 9, text: '遗言' });
+  const text = '现在8号遗言和今天的表现确实让我重新评估。你第二轮末尾也把票压向12号。';
+  const report = Facts.localAudit({ speakerSeat: 6, speech: text, claims: [] }, input);
+  assert.equal(report.correctedSpeech, text);
+  assert.deepEqual(
+    report.warnings.map((item) => item.code),
+    ['ELIMINATED_TODAY_SPEECH', 'AMBIGUOUS_VOTE'],
+  );
+  assert.deepEqual(report.warnings[0].evidenceRefs, ['speech-9']);
+});
+
+test('修订审计和超时阶段经过诊断日志保留', () => {
+  const input = context();
+  input.voteHistory = [
+    { round: 2, stage: 'initial', ballots: [{ seat: 4, target: 3, eligible: true }] },
+  ];
+  const report = Facts.localAudit(
+    { speakerSeat: 6, speech: '4号第二轮实际投了12号。', claims: [] },
+    input,
+  );
+  report.originalSpeech = report.speech;
+  const entry = safeEntry({
+    event: 'failed',
+    task: 'speech',
+    timeoutPhase: 'awaiting_upstream_headers',
+    timeoutLimitMs: 180000,
+    speechAudit: report,
+  });
+  assert.equal(entry.timeoutPhase, 'awaiting_upstream_headers');
+  assert.equal(entry.timeoutLimitMs, 180000);
+  assert.equal(entry.speechAudit.repairs[0].replacement, '4号第二轮实际投了3号');
+  assert.equal(entry.speechAudit.originalSpeech, report.speech);
+});

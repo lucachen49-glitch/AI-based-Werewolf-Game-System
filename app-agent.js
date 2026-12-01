@@ -1053,7 +1053,16 @@ function hasWrongSpeechSeat(speech, context) {
 }
 
 function validateSpeechFacts(action, context, text) {
-  const checked = NightfallSpeechFacts.localAudit(action, context);
+  let checked = NightfallSpeechFacts.localAudit(action, context);
+  if (checked.repairs?.length) {
+    const original = action.speech;
+    const repaired = checked.correctedSpeech;
+    const rechecked = NightfallSpeechFacts.localAudit({ ...action, speech: repaired }, context);
+    if (!rechecked.issues.length && !rechecked.repairs.length) {
+      action.speech = repaired;
+      checked = { ...rechecked, originalSpeech: original, repairs: checked.repairs };
+    }
+  }
   if (!checked.issues.length) return checked;
   const error = actionValidationError(
     '发言中存在已核实的事实矛盾，请定点修订。',

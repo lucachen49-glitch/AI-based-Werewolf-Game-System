@@ -382,7 +382,8 @@ async function executeChat(body, options, controller, onRequest = () => {}) {
     httpStatus,
     responseData,
     gameRequestKey = null,
-    speechContext = null;
+    speechContext = null,
+    timeoutPhase = 'preparation';
   const log = (event, code, details = {}) => {
     if (diagnostic)
       options.agentLogger({
@@ -482,6 +483,7 @@ async function executeChat(body, options, controller, onRequest = () => {}) {
         round: diagnostic?.round,
       });
     }
+    timeoutPhase = 'awaiting_upstream_headers';
     const upstream = await (gameAction ? options.gameFetchImpl : options.connectionFetchImpl)(
       endpoint,
       {
@@ -500,6 +502,7 @@ async function executeChat(body, options, controller, onRequest = () => {}) {
       },
     );
     httpStatus = upstream.status;
+    timeoutPhase = 'reading_upstream_body';
     const data = await readUpstream(upstream, controller);
     responseData = data;
     if (!upstream.ok) throw upstreamError(upstream.status, data, body.reasoningEffort);
@@ -580,6 +583,9 @@ async function executeChat(body, options, controller, onRequest = () => {}) {
       diagnostic.assistantResponse = assistantOutputText(responseData);
     log(controller.signal.aborted && !timedOut ? 'cancelled' : 'failed', failure.code, {
       errorMessage: failure.message,
+      ...(failure.code === 'UPSTREAM_TIMEOUT'
+        ? { timeoutPhase: timedOut ? timeoutPhase : 'unknown', timeoutLimitMs: requestTimeoutMs }
+        : {}),
       assistantResponse: diagnostic?.assistantResponse,
     });
     if (diagnostic) failure.requestId = diagnostic.requestId;

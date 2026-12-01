@@ -802,3 +802,39 @@ test('客户端重算核验结果，服务返回错误的空问题列表也不�
     (error) => error.validation.issues[0].rule === 'SPEECH_REMAINING_TURNS',
   );
 });
+
+test('新增公开票型核对在客户端本地修订并记录依据', () => {
+  const h = validator();
+  h.input.voteHistory = [
+    { round: 2, stage: 'initial', ballots: [{ seat: 4, target: 3, eligible: true }] },
+  ];
+  h.context.structuredAction = {
+    speakerSeat: 6,
+    speech: '4号第二轮实际投了12号。我继续观察。',
+    claims: [],
+  };
+  const report = h.read(
+    'validateSpeechFacts(structuredAction,inputContext,structuredAction.speech)',
+  );
+  assert.equal(h.context.structuredAction.speech, '4号第二轮实际投了3号。我继续观察。');
+  assert.equal(report.originalSpeech, '4号第二轮实际投了12号。我继续观察。');
+  assert.equal(report.repairs[0].evidenceRefs[0], 'vote-2-initial-4');
+});
+
+test('公开票型本地修订经正常发言入口播放且仅请求一次', async (t) => {
+  const h = speechPipeline(t, { actors: [0] });
+  h.read(
+    'game.round=3;game.voteHistory=[{round:2,stage:"initial",ballots:[{seat:4,target:3,eligible:true}],result:"exile",eliminated:12,pkCandidates:[]}]',
+  );
+  const running = h.start();
+  await until(() => h.chat.length === 1);
+  h.chat[0].speech('4号第二轮实际投了12号。我继续观察。');
+  await until(() => h.playbacks.length === 1);
+  assert.equal(h.playbacks[0].text, '4号第二轮实际投了3号。我继续观察。');
+  assert.equal(h.chat.length, 1);
+  h.playbacks[0].finish();
+  await running;
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  const accepted = h.events.find((entry) => entry.code === 'ACTION_VALIDATED');
+  assert.equal(accepted.speechAudit.repairs[0].evidenceRefs[0], 'vote-2-initial-4');
+});
