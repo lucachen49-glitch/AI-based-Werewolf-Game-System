@@ -840,3 +840,91 @@ test('守卫旧历史可核对行动，错误目标和通知接收者不能获�
   assert.deepEqual(uncertain.issues, []);
   assert.ok(uncertain.warnings.some((warning) => warning.code === 'EVIDENCE_UNCERTAIN'));
 });
+
+test('系统显示和主持人展示按本人实际私有通知核验，混合转述后恢复核验', () => {
+  const input = {
+    ...context(),
+    seat: 2,
+    role: '女巫',
+    round: 3,
+    privateHistory: [
+      { round: 1, type: 'witch-observation', data: { victimVisible: true, target: 4 } },
+    ],
+  };
+  for (const prefix of ['系统显示', '系统显示给我', '主持人展示给我', '系统又显示']) {
+    const check = (speech) => Facts.localAudit({ speakerSeat: 2, speech, claims: [] }, input);
+    assert.equal(
+      check('第一夜' + prefix + '5号是狼刀目标。').issues[0].rule,
+      'SPEECH_PRIVATE_SOURCE',
+    );
+    assert.equal(check('第一夜' + prefix + '4号是狼刀目标。').issues.length, 0);
+  }
+  assert.equal(
+    Facts.localAudit(
+      {
+        speakerSeat: 2,
+        speech: '第一夜系统显示4号是狼刀目标，而6号说刀口是5号，系统又显示刀口是5号。',
+        claims: [],
+      },
+      input,
+    ).issues[0].rule,
+    'SPEECH_PRIVATE_SOURCE',
+  );
+  for (const speech of [
+    '如果第一夜系统显示5号是狼刀目标，我会考虑救人。',
+    '系统显示天亮了。',
+    '我怀疑5号是狼。',
+    '“系统显示5号是狼刀目标”是6号的原话。',
+  ])
+    assert.equal(
+      Facts.localAudit({ speakerSeat: 2, speech, claims: [] }, input).issues.length,
+      0,
+      speech,
+    );
+});
+
+test('信息公布后仍然施压的陈述按实际发言顺序核对，覆盖已完局原句', () => {
+  const input = {
+    ...context(),
+    seat: 3,
+    round: 2,
+    role: '守卫',
+    speeches: [
+      { seat: 6, round: 2, sequence: 15, text: '我怀疑2号。' },
+      { seat: 1, round: 2, sequence: 21, text: '第二夜查验11号是好人。' },
+      { seat: 2, round: 2, sequence: 22, text: '我撤回昨天的错误。' },
+    ],
+  };
+  const texts = [
+    '尤其11号已经是1号报出的好人，6号仍然把主要压力放在2号，却没给出新的独立观察。',
+    '1号报完11号金水之后，6号又把主要压力放在2号。',
+    '6号听到1号报11号金水以后，仍然把主要压力放在2号。',
+  ];
+  for (const speech of texts) {
+    const report = Facts.localAudit({ speakerSeat: 3, speech, claims: [] }, input);
+    assert.equal(report.issues[0].rule, 'SPEECH_CHRONOLOGY', speech);
+    assert.ok(report.issues[0].evidenceRefs.includes('speech-21'));
+  }
+  for (const speech of [
+    '如果1号报完11号金水之后，6号又把压力放在2号，我会追问。',
+    '6号先质疑2号，1号随后报11号金水。',
+    '“1号报完11号金水之后，6号又把压力放在2号”是错误的复述。',
+  ])
+    assert.equal(
+      Facts.localAudit({ speakerSeat: 3, speech, claims: [] }, input).issues.length,
+      0,
+      speech,
+    );
+  input.speeches.push({ seat: 6, round: 2, sequence: 23, text: '我仍然怀疑2号。' });
+  for (const speech of texts)
+    assert.equal(
+      Facts.localAudit({ speakerSeat: 3, speech, claims: [] }, input).issues.length,
+      0,
+      speech,
+    );
+  input.speeches.at(-1).round = 1;
+  assert.equal(
+    Facts.localAudit({ speakerSeat: 3, speech: texts[2], claims: [] }, input).issues[0].rule,
+    'SPEECH_CHRONOLOGY',
+  );
+});

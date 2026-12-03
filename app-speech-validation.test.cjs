@@ -948,3 +948,48 @@ test('狼人2号的实际消息只包含本人私有历史、允许的队友选�
   ]);
   assert.deepEqual(night.privateHistory, context.privateHistory);
 });
+
+test('已完局两类遗漏通过正式校验入口拦截并附带可修订证据', () => {
+  const h = validator();
+  Object.assign(h.input, {
+    seat: 3,
+    round: 2,
+    speeches: [
+      { seat: 6, round: 2, sequence: 15, text: '我怀疑2号。' },
+      { seat: 1, round: 2, sequence: 21, text: '11号是好人。' },
+    ],
+  });
+  for (const speech of [
+    '11号已经是1号报出的好人，6号仍然把主要压力放在2号。',
+    '1号报完11号金水之后，6号又把主要压力放在2号。',
+    '6号听到1号报11号金水以后，仍然把主要压力放在2号。',
+  ]) {
+    h.context.inputAction = { speakerSeat: 3, speech, claims: [] };
+    assert.throws(
+      () => h.read('validateSpeechFacts(inputAction,inputContext,JSON.stringify(inputAction))'),
+      (error) =>
+        error.validation.rule === 'SPEECH_CHRONOLOGY' &&
+        error.validation.issues[0].evidenceRefs.includes('speech-21'),
+    );
+  }
+  Object.assign(h.input, {
+    seat: 2,
+    role: '女巫',
+    round: 3,
+    privateHistory: [
+      { round: 1, type: 'witch-observation', data: { victimVisible: true, target: 4 } },
+    ],
+  });
+  h.context.inputAction = { speakerSeat: 2, speech: '第一夜系统显示5号是狼刀目标。', claims: [] };
+  assert.throws(
+    () => h.read('validateSpeechFacts(inputAction,inputContext,JSON.stringify(inputAction))'),
+    (error) => error.validation.rule === 'SPEECH_PRIVATE_SOURCE',
+  );
+  h.context.inputAction.speech = '第一夜系统显示4号是狼刀目标。';
+  assert.equal(
+    h.read(
+      'validateSpeechFacts(inputAction,inputContext,JSON.stringify(inputAction)).issues.length',
+    ),
+    0,
+  );
+});

@@ -605,6 +605,9 @@
     return issues;
   }
 
+  const privateNotificationSource =
+    /我(?:有|收到|接到|获得|拿到)[^，,]{0,40}(?:私有信息|私下(?:通知|提示)|系统(?:通知|提示)|主持人(?:通知|提示))|(?:系统|主持人)(?:曾经|已经|刚才|私下|明确|直接|亲自|确实|也|又|还|都|早就|就|向我)*[，,\s]*(?:(?:通知|告诉|提示|告知)(?:过)?我|(?:显示|展示)(?:给我)?)|我[^，,]{0,8}(?:收到|接到)[^，,]{0,12}(?:通知|提示)/u;
+
   function supportsPrivateNotification(statement, context, initialRound = null) {
     const records = [...(context.privateHistory || [])];
     if (context.role === '预言家' && !records.some((entry) => entry.type === 'seer-action'))
@@ -627,12 +630,7 @@
     for (const clause of statement.split(
       /[，,]|(?=第(?:\d{1,2}|十[一二]?|[一二三四五六七八九])(?:轮|天|夜))/u,
     )) {
-      if (
-        /(?:系统|主持人)[^，,]{0,16}(?:通知|告诉|提示|告知)(?:过)?我|我[^，,]{0,12}(?:收到|接到)[^，,]{0,12}(?:通知|提示)/u.test(
-          clause,
-        )
-      )
-        privateClaim = true;
+      if (privateNotificationSource.test(clause)) privateClaim = true;
       else if (
         /^\s*(?:而|但|不过|至于)?(?:我(?:认为|判断|觉得|猜测|推测)|(?:\d{1,2}|十[一二]?|[一二三四五六七八九])号(?:自己|也|却|还)*(?:说|声称|认为|怀疑|质疑)|[他她你](?:自己|也|却|还)*(?:说|声称|认为|怀疑|质疑))/u.test(
           clause,
@@ -766,6 +764,76 @@
     return issues;
   }
 
+  function informationChronologyIssues(sentence, context, round, stage) {
+    const seat = '(\\d{1,2}|十[一二]?|[一二三四五六七八九])\\s*号';
+    const assertions = [];
+    const heard = new RegExp(
+      seat +
+        '听(?:到|完)' +
+        seat +
+        '([^，,。！？]{0,40}?)(?:以后|之后|后)[，,\\s]*(?:仍然|仍|还|又)([^。！？]{0,60})',
+      'gu',
+    );
+    for (const match of sentence.matchAll(heard)) {
+      if (
+        /报|公布|解释|说|发言/u.test(match[3]) &&
+        /把|质疑|施压|压力|回应|解释|反驳/u.test(match[4])
+      )
+        assertions.push({ first: speechSeatNumber(match[2]), second: speechSeatNumber(match[1]) });
+    }
+    const reported = new RegExp(
+      seat +
+        '(?:已经|已)?是' +
+        seat +
+        '报(?:出|过)?的(好人|金水|狼人|查杀)[，,\\s]*' +
+        seat +
+        '(?:仍然|仍|还)([^。！？]{0,80})',
+      'gu',
+    );
+    for (const match of sentence.matchAll(reported)) {
+      if (/把|质疑|施压|压力|回应|解释|反驳/u.test(match[5]))
+        assertions.push({
+          first: speechSeatNumber(match[2]),
+          second: speechSeatNumber(match[4]),
+          target: speechSeatNumber(match[1]),
+          result: match[3],
+        });
+    }
+    const speeches = (context.speeches || []).filter(
+      (entry) =>
+        entry.round === round &&
+        (stage === 'lastWords'
+          ? entry.lastWords
+          : !entry.lastWords && !!entry.pk === (stage === 'pk')),
+    );
+    return assertions.flatMap(({ first, second, target, result }) => {
+      if (first === second) return [];
+      const anchor = speeches.findLastIndex(
+        (entry) =>
+          entry.seat === first &&
+          (!target ||
+            (new RegExp('(?:^|[^0-9])' + target + '\\s*号').test(entry.text || '') &&
+              (/(?:好人|金水)/u.test(result) ? /好人|金水/u : /狼人|查杀/u).test(
+                entry.text || '',
+              ))),
+      );
+      if (anchor < 0 || speeches.slice(anchor + 1).some((entry) => entry.seat === second))
+        return [];
+      return [
+        {
+          rule: 'SPEECH_CHRONOLOGY',
+          round,
+          stage,
+          relatedSeats: [first, second],
+          evidenceRefs: Number.isInteger(speeches[anchor].sequence)
+            ? ['speech-' + speeches[anchor].sequence]
+            : [],
+          text: sentence.trim(),
+        },
+      ];
+    });
+  }
+
   function speechFactIssues(speech, context) {
     const issues = [];
     const text = unquotedSpeech(speech);
@@ -803,10 +871,7 @@
         /[^，,]*(?:没有|没收到|未收到|没得到|未得到|不曾)[^，,]*/gu,
         '',
       );
-      const source =
-        /我(?:有|收到|接到|获得|拿到)[^，,]{0,40}(?:私有信息|私下(?:通知|提示)|系统(?:通知|提示)|主持人(?:通知|提示))|(?:系统|主持人)(?:曾经|已经|刚才|私下|明确|直接|亲自|确实|也|还|都|早就|就|向我)*[，,\s]*(?:通知|告诉|提示|告知)(?:过)?我|我[^，,]{0,8}(?:收到|接到)[^，,]{0,12}(?:通知|提示)/u.test(
-          asserted,
-        );
+      const source = privateNotificationSource.test(asserted);
       const saved = /救(?:了|过|下)?我|我被[^，,]{0,10}救|被救|获救/u.test(asserted);
       const guarded = /守护成功|守住|守救|同守同救|被守/u.test(asserted);
       const check =
@@ -816,9 +881,7 @@
       const hunter = /开枪|开枪机会/u.test(asserted);
       const privateSource = /私有信息|私下(?:通知|提示)|私密(?:通知|信息)/u.test(asserted);
       if (source && (privateSource || saved || guarded || check || knife || hunter)) {
-        const sourceStart = asserted.search(
-          /我(?:有|收到|接到|获得|拿到)|(?:系统|主持人)(?:曾经|已经|刚才|私下|明确|直接|亲自|确实|也|还|都|早就|就|向我)*[，,\s]*(?:通知|告诉|提示|告知)/u,
-        );
+        const sourceStart = asserted.search(privateNotificationSource);
         if (
           !supportsPrivateNotification(
             asserted.slice(Math.max(0, sourceStart)),
@@ -831,6 +894,9 @@
       issues.push(...selfVoteFactIssues(sentence, context));
       issues.push(...speechOpportunityIssues(sentence, context, round));
 
+      if (/明天|下一轮|下轮|下一天|未来/u.test(sentence)) continue;
+      issues.push(...informationChronologyIssues(sentence, context, round, stage));
+
       const relation = new RegExp(
         '(?=' +
           seatToken +
@@ -842,7 +908,8 @@
       for (const match of sentence.matchAll(relation)) {
         const first = speechSeatNumber(match[1]);
         const second = speechSeatNumber(match[3]);
-        if (first === second || !/说|发言|指出|质疑|问|反驳|提|批评/u.test(match[2])) continue;
+        if (first === second || !/说|发言|指出|质疑|问|反驳|提|批评|报|公布|解释/u.test(match[2]))
+          continue;
         const response = match[4].replace(
           /(?:^|[，,])\s*(?:还|也|仍|尚|一直|从来|根本|并|确实|都)*(?:没有|没|未|不曾)[^，,]*/gu,
           '',

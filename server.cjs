@@ -16,7 +16,7 @@ const SpeechFacts = require('./speech-facts.js');
 const Limits = require('./limits.js');
 const { randomUUID } = require('node:crypto');
 const { requestAgent, requestAgentWithRetry } = require('./agent-transport.cjs');
-const { createAgentLogger, safeEntry } = require('./agent-log.cjs');
+const { createAgentLogger, safeEntry, safeGameSnapshot } = require('./agent-log.cjs');
 const { assertSameOrigin, assertJSON } = require('./request-guard.cjs');
 const { createCredentialResolver } = require('./credential-resolver.cjs');
 const base = __dirname;
@@ -786,11 +786,40 @@ async function handleAgentEvent(req, res, agentLogger) {
   }
 }
 
+async function handleGameCompletion(req, res, gameId, logger) {
+  try {
+    if (
+      !assertSameOrigin(req, { write: true }) ||
+      req.headers['x-nightfall-diagnostics'] !== 'host'
+    )
+      throw new ApiError(403, 'DIAGNOSTICS_FORBIDDEN', '请从本机游戏保存终局诊断');
+    if (!assertJSON(req))
+      throw new ApiError(415, 'INVALID_CONTENT_TYPE', '请使用 JSON 格式发送请求');
+    const body = await readJSON(req, 2 * 1024 * 1024);
+    if (body?.gameId !== gameId) throw new ApiError(400, 'INVALID_CONFIG', '对局编号不一致');
+    let snapshot;
+    try {
+      snapshot = safeGameSnapshot(body.snapshot);
+    } catch {
+      throw new ApiError(400, 'INVALID_CONFIG', '终局快照无效');
+    }
+    await logger.complete({ gameId, round: snapshot.round, snapshot });
+    sendJSON(res, 200, { saved: true });
+  } catch (error) {
+    const failure =
+      error instanceof ApiError
+        ? error
+        : new ApiError(500, 'GAME_LOG_WRITE_ERROR', '终局日志保存失败，请重试');
+    sendJSON(res, failure.status, { error: { code: failure.code, message: failure.message } });
+  }
+}
+
 async function handleGameLog(req, res, gameDirectory, gameId, logger) {
+  if (req.method === 'POST') return handleGameCompletion(req, res, gameId, logger);
   try {
     if (!['GET', 'HEAD'].includes(req.method)) {
-      res.setHeader('Allow', 'GET, HEAD');
-      throw new ApiError(405, 'METHOD_NOT_ALLOWED', '此接口仅支持下载本局日志');
+      res.setHeader('Allow', 'GET, HEAD, POST');
+      throw new ApiError(405, 'METHOD_NOT_ALLOWED', '此接口仅支持读取日志和保存终局');
     }
     if (
       req.headers['sec-fetch-site'] !== 'same-origin' ||

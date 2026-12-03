@@ -1913,9 +1913,9 @@ test('每局 Agent 请求与安全上下文分别保存，可独立下载', asyn
   const missing = await fetch(base + '/api/game-logs/no-such-game', { headers });
   assert.equal(missing.status, 404);
   assert.equal((await missing.json()).error.code, 'GAME_LOG_NOT_FOUND');
-  const wrongMethod = await fetch(base + '/api/game-logs/game-one', { method: 'POST' });
+  const wrongMethod = await fetch(base + '/api/game-logs/game-one', { method: 'PUT' });
   assert.equal(wrongMethod.status, 405);
-  assert.equal(wrongMethod.headers.get('allow'), 'GET, HEAD');
+  assert.equal(wrongMethod.headers.get('allow'), 'GET, HEAD, POST');
 });
 
 test('超长发言校验日志保留规则与字符计数并清理无关内容', () => {

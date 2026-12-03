@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const tasks = new Set(['speech', 'night', 'vote', 'hunter']);
 const events = new Set([
+  'game_completed',
   'started',
   'response_received',
   'failed',
@@ -373,6 +374,109 @@ function safeSpeechAudit(input) {
   return result;
 }
 
+const gameRecordFields = new Set([
+  'round',
+  'phase',
+  'kind',
+  'text',
+  'private',
+  'seat',
+  'id',
+  'target',
+  'eligible',
+  'stage',
+  'ballots',
+  'pkCandidates',
+  'abstentions',
+  'exiled',
+  'eliminated',
+  'counts',
+  'tied',
+  'result',
+  'type',
+  'data',
+  'save',
+  'poison',
+  'canShoot',
+  'victimVisible',
+  'potions',
+  'canSave',
+  'poisonAvailable',
+  'sequence',
+  'pk',
+  'lastWords',
+  'timing',
+  'source',
+  'shooter',
+  'choices',
+  'alive',
+  'role',
+  'name',
+  'cause',
+  'entries',
+]);
+function safeGameRecord(value, depth = 0) {
+  if (depth > 16) throw Error('对局快照嵌套过深');
+  if (typeof value === 'string') return scrubText(value);
+  if (value === null || typeof value === 'boolean' || Number.isFinite(value)) return value;
+  if (Array.isArray(value)) return value.map((item) => safeGameRecord(item, depth + 1));
+  if (!value || typeof value !== 'object') throw Error('对局快照字段无效');
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([key]) => gameRecordFields.has(key) || /^(?:[0-9]|1[0-2])$/.test(key))
+      .map(([key, item]) => [key, safeGameRecord(item, depth + 1)]),
+  );
+}
+function safeGameSnapshot(input) {
+  const roles = new Set(['狼人', '预言家', '女巫', '守卫', '猎人', '平民']);
+  if (
+    !input ||
+    input.version !== 1 ||
+    input.phase !== 'ended' ||
+    !Number.isInteger(input.round) ||
+    input.round < 1 ||
+    ![null, '好人', '狼人'].includes(input.winner) ||
+    !Array.isArray(input.players) ||
+    ![6, 12].includes(input.players.length) ||
+    !Array.isArray(input.logs) ||
+    !Array.isArray(input.voteHistory) ||
+    !Array.isArray(input.speechHistory) ||
+    !Array.isArray(input.privateHistory)
+  )
+    throw Error('终局快照无效');
+  const seats = new Set();
+  const players = input.players.map((player) => {
+    if (
+      !player ||
+      !Number.isInteger(player.seat) ||
+      player.seat < 1 ||
+      player.seat > input.players.length ||
+      seats.has(player.seat) ||
+      !roles.has(player.role) ||
+      typeof player.alive !== 'boolean'
+    )
+      throw Error('终局玩家信息无效');
+    seats.add(player.seat);
+    return {
+      seat: player.seat,
+      role: player.role,
+      alive: player.alive,
+      ...(typeof player.cause === 'string' ? { cause: scrubText(player.cause) } : {}),
+    };
+  });
+  return {
+    version: 1,
+    phase: 'ended',
+    round: input.round,
+    winner: input.winner,
+    players,
+    logs: safeGameRecord(input.logs),
+    voteHistory: safeGameRecord(input.voteHistory),
+    speechHistory: safeGameRecord(input.speechHistory),
+    privateHistory: safeGameRecord(input.privateHistory),
+  };
+}
+
 function safeEntry(entry) {
   const result = {
     time: new Date().toISOString(),
@@ -382,6 +486,10 @@ function safeEntry(entry) {
     result.requestId = entry.requestId;
   if (typeof entry.gameId === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(entry.gameId))
     result.gameId = entry.gameId;
+  if (result.event === 'game_completed') {
+    result.source = 'browser';
+    result.snapshot = safeGameSnapshot(entry.snapshot);
+  }
   if (tasks.has(entry.task)) result.task = entry.task;
   if (Number.isInteger(entry.seat) && entry.seat >= 1 && entry.seat <= 12) result.seat = entry.seat;
   if (Number.isInteger(entry.round) && entry.round >= 1) result.round = entry.round;
@@ -556,40 +664,68 @@ function createAgentLogger({
     tail = Promise.resolve();
   const directory = path.dirname(file),
     queueKey = path.resolve(directory);
-  const log = (entry) => {
+  const enqueue = (entry, completion = false) => {
     const safe = safeEntry(entry),
       line = JSON.stringify(safe) + '\n';
-    const operation = (logQueues.get(queueKey) || Promise.resolve())
-      .then(async () => {
-        await fs.promises.mkdir(directory, { recursive: true });
-        const now = Date.now();
-        if (now >= nextCleanupAt) {
-          await cleanAgentLogs(file, gameDirectory, now);
-          nextCleanupAt = now + 60 * 60 * 1000;
-        }
-        await fs.promises.appendFile(file, line, 'utf8');
-        if (safe.gameId) {
-          await fs.promises.mkdir(gameDirectory, { recursive: true });
-          await fs.promises.appendFile(
-            path.join(gameDirectory, safe.gameId + '.jsonl'),
-            line,
-            'utf8',
-          );
-        }
-      })
-      .catch(() => {
-        if (!warned) {
-          warned = true;
-          console.error('Agent 请求诊断日志写入失败，请检查 logs 文件夹的写入权限。');
-        }
-      });
-    logQueues.set(queueKey, operation);
-    tail = operation;
-    void operation.then(() => {
-      if (logQueues.get(queueKey) === operation) logQueues.delete(queueKey);
+    const operation = (logQueues.get(queueKey) || Promise.resolve()).then(async () => {
+      await fs.promises.mkdir(directory, { recursive: true });
+      const now = Date.now();
+      if (now >= nextCleanupAt) {
+        await cleanAgentLogs(file, gameDirectory, now);
+        nextCleanupAt = now + 60 * 60 * 1000;
+      }
+      const gameFile = safe.gameId ? path.join(gameDirectory, safe.gameId + '.jsonl') : null;
+      if (completion) {
+        if (!gameFile) throw Error('缺少对局编号');
+        await fs.promises.mkdir(gameDirectory, { recursive: true });
+        const containsCompletion = async (targetFile) => {
+          let previous = '';
+          try {
+            previous = await fs.promises.readFile(targetFile, 'utf8');
+          } catch (error) {
+            if (error.code !== 'ENOENT') throw error;
+          }
+          return previous.split('\n').some((text) => {
+            try {
+              const entry = JSON.parse(text);
+              return entry.event === 'game_completed' && entry.gameId === safe.gameId;
+            } catch {
+              return false;
+            }
+          });
+        };
+        const [gameSaved, aggregateSaved] = await Promise.all([
+          containsCompletion(gameFile),
+          containsCompletion(file),
+        ]);
+        if (!gameSaved) await fs.promises.appendFile(gameFile, line, 'utf8');
+        if (!aggregateSaved) await fs.promises.appendFile(file, line, 'utf8');
+        return;
+      }
+      await fs.promises.appendFile(file, line, 'utf8');
+      if (gameFile) {
+        await fs.promises.mkdir(gameDirectory, { recursive: true });
+        await fs.promises.appendFile(gameFile, line, 'utf8');
+      }
     });
+    const settled = operation.catch(() => {
+      if (!warned) {
+        warned = true;
+        console.error('Agent 请求诊断日志写入失败，请检查 logs 文件夹的写入权限。');
+      }
+    });
+    logQueues.set(queueKey, settled);
+    tail = settled;
+    void settled.then(() => {
+      if (logQueues.get(queueKey) === settled) logQueues.delete(queueKey);
+    });
+    return operation;
   };
+  const log = (entry) => {
+    void enqueue(entry).catch(() => {});
+  };
+  log.complete = async (entry) => enqueue({ ...entry, event: 'game_completed' }, true);
   log.flush = () => logQueues.get(queueKey) || tail;
   return log;
 }
-module.exports = { createAgentLogger, safeEntry, cleanGameLogs };
+module.exports = { createAgentLogger, safeEntry, safeGameSnapshot, cleanGameLogs };

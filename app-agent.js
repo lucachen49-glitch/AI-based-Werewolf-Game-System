@@ -86,6 +86,7 @@ function endStalemate() {
 
 function reset(nextSize = size) {
   if (game.phase === 'ended') rememberCompletedGame();
+  void retryPendingGameLogs();
   if (speechFailure) {
     const pending = speechFailure;
     speechFailure = null;

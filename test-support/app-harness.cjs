@@ -100,7 +100,15 @@ function setup(
       };
     },
   });
+  if (options.sessionStorage) context.sessionStorage = options.sessionStorage;
   if (options.fetchImpl) context.fetch = options.fetchImpl;
+  const fetchImpl = context.fetch;
+  context.fetch = (url, request) =>
+    url.startsWith('/api/game-logs/') && request?.method === 'POST'
+      ? options.gameLogFetch
+        ? options.gameLogFetch(url, request)
+        : Promise.resolve({ ok: true, json: async () => ({ saved: true }) })
+      : fetchImpl(url, request);
   if (options.origin) context.location.origin = options.origin;
   context.NightfallAvatar = require('../avatar.js');
   context.NightfallManor = require('../manor.js');

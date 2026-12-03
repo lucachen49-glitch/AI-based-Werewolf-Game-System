@@ -323,7 +323,98 @@ function gameLogForDownload(perspective) {
   return snapshot;
 }
 
+const pendingGameLogsKey = 'nightfall-pending-game-logs-v1';
+const pendingGameLogs = new Map();
+const savingGameLogs = new Map();
+const savedGameLogs = new Set();
+try {
+  const pending = JSON.parse(sessionStorage.getItem(pendingGameLogsKey));
+  if (Array.isArray(pending))
+    for (const entry of pending) {
+      if (
+        entry &&
+        typeof entry.gameId === 'string' &&
+        /^[a-zA-Z0-9_-]{1,80}$/.test(entry.gameId) &&
+        entry.snapshot?.phase === 'ended'
+      )
+        pendingGameLogs.set(entry.gameId, entry);
+    }
+} catch {}
+function cachePendingGameLogs() {
+  try {
+    sessionStorage.setItem(pendingGameLogsKey, JSON.stringify([...pendingGameLogs.values()]));
+  } catch {
+    /* The in-memory copy remains available for another save attempt. */
+  }
+}
+function saveCompletedGame(entry) {
+  if (savedGameLogs.has(entry.gameId)) return Promise.resolve(true);
+  if (savingGameLogs.has(entry.gameId)) return savingGameLogs.get(entry.gameId);
+  pendingGameLogs.set(entry.gameId, entry);
+  cachePendingGameLogs();
+  const saving = (async () => {
+    for (const delay of [0, 1000, 3000]) {
+      if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      try {
+        const response = await fetch('/api/game-logs/' + encodeURIComponent(entry.gameId), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Nightfall-Diagnostics': 'host' },
+          body: JSON.stringify(entry),
+          signal: controller.signal,
+        });
+        if (!response.ok) throw Error('终局日志保存失败');
+        savedGameLogs.add(entry.gameId);
+        pendingGameLogs.delete(entry.gameId);
+        cachePendingGameLogs();
+        return true;
+      } catch {
+        /* Retry the frozen snapshot, including after a game reset. */
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    toast('终局日志保存失败，已保留待保存快照，返回大厅或下载诊断时将重试。');
+    return false;
+  })();
+  savingGameLogs.set(entry.gameId, saving);
+  void saving.finally(() => savingGameLogs.delete(entry.gameId));
+  return saving;
+}
+function retryPendingGameLogs() {
+  return Promise.all([...pendingGameLogs.values()].map(saveCompletedGame));
+}
+function completedGameEntry() {
+  return JSON.parse(
+    JSON.stringify({
+      gameId,
+      snapshot: {
+        version: 1,
+        phase: game.phase,
+        round: game.round,
+        winner: game.winner,
+        players: game.players.map((player) => ({
+          seat: player.id + 1,
+          role: player.role,
+          alive: player.alive,
+          ...(player.cause ? { cause: player.cause } : {}),
+        })),
+        logs: game.logs,
+        voteHistory: game.voteHistory,
+        speechHistory: game.speechHistory,
+        privateHistory: game.players.map((player) => ({
+          seat: player.id + 1,
+          entries: game.privateHistory?.[player.id] || [],
+        })),
+      },
+    }),
+  );
+}
+
 function rememberCompletedGame() {
+  if (game.phase !== 'ended') return;
+  void saveCompletedGame(completedGameEntry());
   lastGameLogs = { public: gameLogForDownload('public'), god: gameLogForDownload('god') };
   try {
     sessionStorage.setItem(lastGameLogsKey, JSON.stringify(lastGameLogs));
@@ -346,6 +437,7 @@ $('downloadGameLogBtn')?.addEventListener('click', async () => {
   if (spectatorPrefs.perspective !== 'god') return;
   const snapshot = gameLogForDownload('god');
   if (!snapshot) return;
+  await retryPendingGameLogs();
   const requestedGame = snapshot.gameId;
   const parts = [JSON.stringify({ type: 'game', ...snapshot }) + '\n'];
   try {
@@ -420,6 +512,7 @@ for (const img of document.querySelectorAll('img[data-manor-asset]'))
 initSpectator();
 if (typeof initPortrait === 'function') initPortrait();
 reset();
+void retryPendingGameLogs();
 if (typeof initStory === 'function') initStory();
 if (typeof initRecording === 'function') initRecording();
 void restoreAgentProfiles();
