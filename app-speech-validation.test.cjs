@@ -46,10 +46,6 @@ function validator() {
       context.inputSpeech = text;
       return JSON.parse(read('JSON.stringify(speechFactIssues(inputSpeech,inputContext))'));
     },
-    wrongSeat(text) {
-      context.inputSpeech = text;
-      return read('hasWrongSpeechSeat(inputSpeech,inputContext)');
-    },
   };
 }
 
@@ -80,33 +76,24 @@ test('结构化席位必填并核对类型、范围及请求席位，自然正�
   );
 });
 
-test('正文明确自报支持中文数字、全角数字、昵称和自然开场，同时保留引用与称呼他人', () => {
+test('正文座号交由结构化speakerSeat核对，点名开场和历史自报均正常通过', () => {
   const h = validator();
-  for (const text of [
+  for (const speech of [
+    '10号、9号都点到我昨晚守谁，我先说清楚：我守了自己。',
     '我是5号。',
-    '我才是五号。',
-    '这里是５号阿洛。',
-    '5号阿洛，我来讲一下本人的票。',
     '五号，我先回应刚才的质疑。',
-    '我想先说票型。我是5号。',
-    '我先回应质疑，我是五号阿洛。',
-    '我是6号。这里是5号。',
-  ]) {
-    assert.equal(h.wrongSeat(text), true, text);
-  }
-  for (const text of [
-    '我想先回应这张票。',
-    '我是六号星野。',
-    '6号星野，我来讲一下本人的票。',
-    '5号刚才说“我是5号”，我想核对他的票。',
-    '5号，我想问你昨天的票。',
     '5号，我先回应你的质疑。',
-    '如果我是5号，我会先解释。',
-    '10号怀疑我是5号。',
-    '这里是5号刚才说过的线索。',
-    '“我是5号。”这是他的原话。',
   ]) {
-    assert.equal(h.wrongSeat(text), false, text);
+    h.context.inputJSON = JSON.stringify({ speakerSeat: 6, speech, claims: [] });
+    assert.equal(h.read('validateAgentDecision(5,"speech",inputJSON,inputContext).speakerSeat'), 6);
+    assert.deepEqual(
+      JSON.parse(
+        h.read(
+          'JSON.stringify(validateSpeechFacts(JSON.parse(inputJSON),inputContext,inputJSON).issues)',
+        ),
+      ),
+      [],
+    );
   }
 });
 
@@ -572,7 +559,7 @@ test('本人回应顺序跨普通发言、PK及遗言核对，主观动机与未
 });
 
 test('新诊断规则保留可复核轮次和席位并过滤原始内容', () => {
-  for (const rule of ['SPEECH_SELF_VOTE', 'SPEECH_OPPORTUNITY']) {
+  for (const rule of ['SPEECH_SELF_VOTE', 'SPEECH_OPPORTUNITY', 'SPEECH_PUBLIC_DEATH']) {
     const result = safeEntry({
       event: 'validation_failed',
       code: 'INVALID_AGENT_RESPONSE',
@@ -837,4 +824,127 @@ test('公开票型本地修订经正常发言入口播放且仅请求一次', as
   await new Promise((resolve) => setTimeout(resolve, 40));
   const accepted = h.events.find((entry) => entry.code === 'ACTION_VALIDATED');
   assert.equal(accepted.speechAudit.repairs[0].evidenceRefs[0], 'vote-2-initial-4');
+});
+
+test('公开出局轮次经正常发言入口本地修订、记录证据并仅发送一次请求', async (t) => {
+  const h = speechPipeline(t, { size: 12, actors: [0] });
+  h.read('game.round=3;game.event("天亮了。7 号玩家昨夜出局。")');
+  const running = h.start();
+  await until(() => h.chat.length === 1);
+  h.chat[0].speech('第二夜7号出局，也不能只因我守过他就断定狼刀是他。');
+  await until(() => h.playbacks.length === 1);
+  assert.equal(h.playbacks[0].text, '第3夜7号出局，也不能只因我守过他就断定狼刀是他。');
+  assert.equal(h.chat.length, 1);
+  h.playbacks[0].finish();
+  await running;
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  const accepted = h.events.find((entry) => entry.code === 'ACTION_VALIDATED');
+  assert.equal(
+    accepted.speechAudit.originalSpeech,
+    '第二夜7号出局，也不能只因我守过他就断定狼刀是他。',
+  );
+  assert.equal(accepted.speechAudit.repairs[0].code, 'PUBLIC_DEATH_CORRECTED');
+  assert.match(accepted.speechAudit.repairs[0].evidenceRefs[0], /^public-death-/);
+  assert.equal(h.read('game.speechHistory.at(-1).text'), h.playbacks[0].text);
+});
+
+test('出局方式冲突经正常入口重写一次后采纳，原稿不进入公开历史', async (t) => {
+  const h = speechPipeline(t, { size: 12, actors: [0] });
+  h.read('game.round=2;game.event("12 号玩家被投票放逐。")');
+  const running = h.start();
+  await until(() => h.chat.length === 1);
+  h.chat[0].speech('第二夜12号出局。');
+  await until(() => h.chat.length === 2);
+  assert.equal(h.playbacks.length, 0);
+  assert.equal(h.read('game.speechHistory.length'), 0);
+  assert.equal(h.events[0].validation.rule, 'SPEECH_PUBLIC_DEATH');
+  assert.match(h.chat[1].body.messages[0].content, /出局陈述与正式公开记录矛盾/);
+  h.chat[1].speech('第二轮12号被投票放逐。');
+  await until(() => h.playbacks.length === 1);
+  assert.equal(h.playbacks[0].text, '第二轮12号被投票放逐。');
+  h.playbacks[0].finish();
+  await running;
+});
+
+test('狼人2号的实际消息只包含本人私有历史、允许的队友选刀及已发生的公开发言', () => {
+  const h = validator();
+  h.read(`
+    game.players.forEach((player,index)=>{
+      player.role=['平民','狼人','狼人','猎人','平民','平民','预言家','狼人','狼人','女巫','守卫','平民'][index];
+    });
+    game.round=4;game.phase='discussion';game.speechOrder=[0,1,2,3,8];
+    game.players[7].alive=false;
+    game.speeches=[{id:0,pk:false}];
+    game.speechHistory=[
+      {id:2,round:3,pk:false,text:'第三轮解释12号遗言'},
+      {id:0,round:4,pk:false,text:'第四轮1号发言'}
+    ];
+    game.knowledge={6:{0:'好人'}};
+    game.guardHistory=[{round:3,target:11}];
+    game.potionHistory=[{round:1,type:'save',target:6}];
+    game.wolfAttackHistory=[{round:3,target:6}];
+    game.rememberPrivate(1,'wolf-result',{target:7},'settled');
+    game.rememberPrivate(6,'seer-action',{target:1,result:'好人'});
+    game.rememberPrivate(9,'witch-action',{save:true,poison:null});
+    game.rememberPrivate(10,'guard-action',{target:11});
+    game.event('系统私有事件',true);
+    game.event('天亮了。11 号玩家昨夜出局。');
+    globalThis.messages=agentMessages(1,profiles[1],'speech',buildAgentContext(1,'speech'));
+  `);
+  const messages = JSON.parse(h.read('JSON.stringify(messages)'));
+  assert.deepEqual(
+    messages.map((message) => message.role),
+    ['system', 'user'],
+  );
+  const { context } = JSON.parse(messages[1].content);
+  assert.equal(context.role, '狼人');
+  assert.deepEqual(context.wolfTeammates, [3, 8, 9]);
+  assert.deepEqual(
+    context.speeches.filter((speech) => speech.round === 4).map((speech) => speech.seat),
+    [1],
+  );
+  assert.deepEqual(
+    context.privateHistory.map((entry) => entry.type),
+    ['wolf-result'],
+  );
+  assert.deepEqual(context.checks, {});
+  for (const key of [
+    'guardHistory',
+    'lastGuard',
+    'potionHistory',
+    'potions',
+    'tonightVictim',
+    'firstRoundChoices',
+  ])
+    assert.equal(Object.hasOwn(context, key), false, key);
+  assert.equal(
+    context.players.some((player) => Object.hasOwn(player, 'role')),
+    false,
+  );
+  assert.equal(
+    context.publicEvents.some((event) => event.text === '系统私有事件'),
+    false,
+  );
+  const privateFacts = context.factCatalog.entries.filter((entry) => entry.kind === 'private');
+  assert.deepEqual(
+    privateFacts.map((entry) => [entry.subjectSeat, entry.data.type]),
+    [[2, 'wolf-result']],
+  );
+  assert.deepEqual(
+    context.factCatalog.entries
+      .filter((entry) => entry.kind === 'public_death')
+      .map((entry) => entry.data),
+    [{ timing: 'night' }],
+  );
+  const firstRoundChoices = { 1: { target: 6 }, 2: { target: 10 }, 8: { target: 6 } };
+  h.context.choices = firstRoundChoices;
+  const night = JSON.parse(
+    h.read('JSON.stringify(buildAgentContext(1,"night",{firstRoundChoices:choices}))'),
+  );
+  assert.deepEqual(night.firstRoundChoices, [
+    { seat: 2, target: 7 },
+    { seat: 3, target: 11 },
+    { seat: 9, target: 7 },
+  ]);
+  assert.deepEqual(night.privateHistory, context.privateHistory);
 });

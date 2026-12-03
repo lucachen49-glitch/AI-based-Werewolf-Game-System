@@ -1048,10 +1048,6 @@ function speechFactIssues(speech, context) {
   return NightfallSpeechFacts.speechFactIssues(speech, context);
 }
 
-function hasWrongSpeechSeat(speech, context) {
-  return NightfallSpeechFacts.hasWrongSpeechSeat(speech, context);
-}
-
 function validateSpeechFacts(action, context, text) {
   let checked = NightfallSpeechFacts.localAudit(action, context);
   if (checked.repairs?.length) {

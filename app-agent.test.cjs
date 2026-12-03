@@ -615,23 +615,23 @@ test('模拟席位在轮到时计算，写入前文后才提前请求紧邻API�
   );
 });
 
-test('5 号串位自动重生成一次，前稿不播出也不传给后置位', async (t) => {
+test('5 号结构化席位错误自动重生成一次，前稿不播出也不传给后置位', async (t) => {
   const h = speechPipeline(t, { size: 12, actors: [4, 5] });
   const { read, chat, events, playbacks } = h;
   const running = h.start();
   await until(() => chat.length === 1);
   assert.match(chat[0].body.messages[0].content, /进行白天发言。你的座号是 5 号/);
-  chat[0].speech('我6号，先把大家问的接住。');
+  chat[0].speech('我6号，先把大家问的接住。', 6);
   await until(() => chat.length === 2);
   assert.equal(read('game.speechHistory.length'), 0);
   assert.equal(playbacks.length, 0);
   assert.notEqual(chat[0].body.requestId, chat[1].body.requestId);
   assert.equal(chat[0].body.messages[1].content, chat[1].body.messages[1].content);
-  assert.match(chat[1].body.messages[0].content, /SPEECH_SEAT_MISMATCH/);
-  assert.match(chat[1].body.messages[0].content, /"expected":\{"seat":5\}/);
+  assert.match(chat[1].body.messages[0].content, /speakerSeat 必须是本人当前整数座号/);
+  assert.match(chat[1].body.messages[0].content, /"speakerSeat":5/);
   const { safeEntry } = require('./agent-log.cjs');
   const logged = safeEntry({ ...events[0], event: 'validation_failed' });
-  assert.equal(logged.validation.rule, 'SPEECH_SEAT_MISMATCH');
+  assert.equal(logged.validation.rule, 'SPEAKER_SEAT_MISMATCH');
 
   const accepted = '6 号刚才说“我6号”，我想核对的是他的投票。';
   chat[1].speech(accepted);
@@ -650,15 +650,15 @@ test('5 号串位自动重生成一次，前稿不播出也不传给后置位', 
   assert.equal(chat.length, 3);
 });
 
-test('PK 连续两次串位暂停当前席位，手动重试后继续', async (t) => {
+test('PK 连续两次结构化席位错误暂停当前席位，手动重试后继续', async (t) => {
   const h = speechPipeline(t, { size: 12, actors: [3, 11], api: [3], pk: true });
   const { read, chat, events, playbacks } = h;
   const running = h.start();
   await until(() => chat.length === 1);
   assert.match(chat[0].body.messages[0].content, /进行 PK 发言。你的座号是 4 号/);
-  chat[0].speech('我是１２号。');
+  chat[0].speech('我是１２号。', 12);
   await until(() => chat.length === 2);
-  chat[1].speech('我才是十二号。');
+  chat[1].speech('我才是十二号。', 12);
   await until(() => read('apiWaiting?.code') === 'INVALID_AGENT_RESPONSE');
   assert.equal(chat.length, 2);
   assert.equal(playbacks.length, 0);

@@ -617,3 +617,226 @@ test('修订审计和超时阶段经过诊断日志保留', () => {
   assert.equal(entry.speechAudit.repairs[0].replacement, '4号第二轮实际投了3号');
   assert.equal(entry.speechAudit.originalSpeech, report.speech);
 });
+
+test('历史self_seat申报忽略内容核验且提示仅填写speakerSeat', () => {
+  const speech = '我是5号。';
+  const report = Facts.localAudit(
+    {
+      speakerSeat: 6,
+      speech,
+      claims: [claim(speech, { kind: 'self_seat', subjectSeat: 5, evidenceRefs: [] })],
+    },
+    context(),
+  );
+  assert.deepEqual(report.issues, []);
+  assert.deepEqual(report.warnings, []);
+  assert.doesNotMatch(Facts.claimInstructions, /self_seat|系统通知、座号/);
+});
+
+function deathContext() {
+  const input = context();
+  input.publicEvents = [
+    { round: 1, phase: 'discussion', text: '天亮了。6 号玩家昨夜出局。' },
+    { round: 2, phase: 'discussion', text: '天亮了。5 号玩家昨夜出局。' },
+    { round: 2, phase: 'voting', text: '12 号玩家被投票放逐。' },
+    { round: 3, phase: 'discussion', text: '天亮了。7 号玩家昨夜出局。' },
+    {
+      round: 3,
+      phase: 'hunter',
+      text: '4 号猎人发动技能，带走 2 号玩家。',
+      kind: 'hunter-result',
+      shooter: 4,
+      target: 2,
+    },
+  ];
+  return input;
+}
+
+for (const [speech, expected] of [
+  [
+    '第二夜7号出局，也不能只因我守过他就断定狼刀是他。',
+    '第3夜7号出局，也不能只因我守过他就断定狼刀是他。',
+  ],
+  ['第2夜七号出局。', '第3夜七号出局。'],
+  ['7号第二晚出局。', '7号第3夜出局。'],
+  ['昨夜7号出局。', '第3夜7号出局。'],
+  ['今天12号被投票放逐。', '第2轮12号被投票放逐。'],
+  ['昨天2号被猎人带走。', '昨天2号被猎人带走。'],
+  ['第二夜7号出局，第三夜5号出局。', '第3夜7号出局，第2夜5号出局。'],
+]) {
+  test('公开出局轮次精确修订 ' + speech, () => {
+    const input = deathContext();
+    const report = Facts.localAudit({ speakerSeat: 6, speech, claims: [] }, input);
+    assert.deepEqual(report.issues, []);
+    assert.equal(report.correctedSpeech, expected);
+    for (const repair of report.repairs) {
+      assert.equal(repair.code, 'PUBLIC_DEATH_CORRECTED');
+      assert.ok(Facts.catalog(input).entries.some((entry) => entry.id === repair.evidenceRefs[0]));
+    }
+    const rechecked = Facts.localAudit({ speakerSeat: 6, speech: expected, claims: [] }, input);
+    assert.deepEqual(rechecked.issues, []);
+    assert.deepEqual(rechecked.repairs, []);
+  });
+}
+
+test('出局校验保留假设、引用、否定、问题和转述，按分句核对明确陈述', () => {
+  const input = deathContext();
+  for (const speech of [
+    '如果第二夜7号出局，我就会重新判断。',
+    '第二夜7号出局了吗？',
+    '7号不是第二夜出局。',
+    '我记错了第二夜7号出局这件事。',
+    '“第二夜7号出局。”这是11号的原话。',
+    '11号说第二夜7号出局。',
+    '他认为第二夜7号出局。',
+    '第二夜7号可能出局。',
+    '第三夜7号出局。',
+    '第二夜5号出局。',
+    '第二轮12号被放逐。',
+    '第三轮2号被猎人带走。',
+  ]) {
+    const report = Facts.localAudit({ speakerSeat: 6, speech, claims: [] }, input);
+    assert.equal(report.correctedSpeech, speech, speech);
+    assert.deepEqual(report.repairs, [], speech);
+    assert.deepEqual(report.issues, [], speech);
+  }
+  const speech = '9号可能是狼，第二夜7号出局。';
+  assert.equal(
+    Facts.localAudit({ speakerSeat: 6, speech, claims: [] }, input).correctedSpeech,
+    '9号可能是狼，第3夜7号出局。',
+  );
+});
+
+test('明确的出局阶段冲突提供证据进入重写，未来和重复记录不作猜测修订', () => {
+  const input = deathContext();
+  const speech = '第二夜12号出局。';
+  const report = Facts.localAudit({ speakerSeat: 6, speech, claims: [] }, input);
+  assert.equal(report.issues[0].rule, 'SPEECH_PUBLIC_DEATH');
+  assert.deepEqual(report.repairs, []);
+  assert.deepEqual(report.issues[0].expected, { seat: 12, round: 2, timing: 'exile' });
+  const logged = safeEntry({ event: 'speech_local_checked', task: 'speech', speechAudit: report });
+  assert.deepEqual(logged.speechAudit.issues[0].expected, report.issues[0].expected);
+  input.publicEvents.push({ round: 5, text: '天亮了。9 号玩家昨夜出局。' });
+  assert.equal(
+    Facts.catalog(input).entries.some(
+      (entry) => entry.subjectSeat === 9 && entry.kind === 'public_death',
+    ),
+    false,
+  );
+  input.publicEvents.push({ round: 2, text: '天亮了。7 号玩家昨夜出局。' });
+  const ambiguous = Facts.localAudit(
+    { speakerSeat: 6, speech: '首夜7号出局。', claims: [] },
+    input,
+  );
+  assert.deepEqual(ambiguous.repairs, []);
+});
+
+test('公开死亡目录兼容同夜双死、旧猎人公告，且仅提取正式公告', () => {
+  const input = context();
+  input.publicEvents = [
+    { round: 2, text: '天亮了。5 号、7 号玩家昨夜出局。' },
+    { round: 2, text: '4 号猎人发动技能，带走 2 号玩家。' },
+    { round: 2, text: '有人声称天亮了。9 号玩家昨夜出局。' },
+    { round: 3, text: '天亮了。昨夜是平安夜。' },
+  ];
+  const deaths = Facts.catalog(input).entries.filter((entry) => entry.kind === 'public_death');
+  assert.deepEqual(
+    deaths.map((entry) => [entry.subjectSeat, entry.data.timing]),
+    [
+      [5, 'night'],
+      [7, 'night'],
+      [2, 'hunter'],
+    ],
+  );
+  assert.deepEqual(
+    Facts.catalog(input, true).entries.filter((entry) => entry.kind === 'public_death'),
+    deaths,
+  );
+});
+
+for (const [text, target] of [
+  ['首夜我守了6号', 6],
+  ['首夜我守了自己', 11],
+  ['首夜我空守', null],
+]) {
+  test('守卫本人行动申报有记录时通过 ' + text, () => {
+    const input = context();
+    input.seat = 11;
+    input.role = '守卫';
+    input.privateHistory = [{ round: 1, type: 'guard-action', stage: 'action', data: { target } }];
+    const declarations = [
+      claim(text, {
+        kind: 'notification',
+        source: 'private_notice',
+        round: 1,
+        stage: 'night',
+        subjectSeat: 11,
+        targetSeat: target,
+        value: 'guarded',
+        evidenceRefs: ['private-1'],
+      }),
+    ];
+    const report = Facts.localAudit({ speakerSeat: 11, speech: text, claims: declarations }, input);
+    assert.deepEqual(report.issues, []);
+    assert.deepEqual(report.warnings, []);
+    assert.equal(report.checks[0].status, 'supported');
+  });
+}
+
+test('女巫用解药申报使用本人行动和观察，旧对局兼容用药历史', () => {
+  const input = context();
+  input.role = '女巫';
+  input.privateHistory = [
+    { round: 1, type: 'witch-observation', data: { victimVisible: true, target: 2 } },
+    { round: 1, type: 'witch-action', data: { save: true, poison: null } },
+  ];
+  const speech = '首夜我用解药救了2号';
+  const claims = [
+    claim(speech, {
+      kind: 'notification',
+      source: 'private_notice',
+      round: 1,
+      stage: 'night',
+      targetSeat: 2,
+      value: 'saved',
+      evidenceRefs: ['private-2'],
+    }),
+  ];
+  const check = () => Facts.localAudit({ speakerSeat: 6, speech, claims }, input);
+  assert.deepEqual(check().warnings, []);
+  assert.equal(check().checks[0].status, 'supported');
+  input.privateHistory = [];
+  claims[0].evidenceRefs = [];
+  input.potionHistory = [{ round: 1, type: 'save', target: 2 }];
+  assert.deepEqual(check().warnings, []);
+  input.privateHistory = [{ round: 1, type: 'witch-action', data: { save: false } }];
+  assert.ok(check().warnings.some((warning) => warning.code === 'DECLARATION_CONTRADICTION'));
+});
+
+test('守卫旧历史可核对行动，错误目标和通知接收者不能获得行动记录支持', () => {
+  const input = context();
+  input.role = '守卫';
+  input.guardHistory = [{ round: 1, target: 6 }];
+  const check = (text, targetSeat = 6) =>
+    audit(
+      text,
+      [
+        claim(text, {
+          kind: 'notification',
+          source: 'private_notice',
+          round: 1,
+          targetSeat,
+          value: 'guarded',
+          evidenceRefs: [],
+        }),
+      ],
+      input,
+    );
+  assert.deepEqual(check('首夜我守了自己').issues, []);
+  assert.equal(check('首夜我守了2号', 2).issues[0].rule, 'SPEECH_PRIVATE_SOURCE');
+  assert.equal(check('系统通知我首夜被守').issues[0].rule, 'SPEECH_PRIVATE_SOURCE');
+  assert.equal(check('系统通知我首夜获救').issues[0].rule, 'SPEECH_PRIVATE_SOURCE');
+  const uncertain = check('首夜守护信息');
+  assert.deepEqual(uncertain.issues, []);
+  assert.ok(uncertain.warnings.some((warning) => warning.code === 'EVIDENCE_UNCERTAIN'));
+});

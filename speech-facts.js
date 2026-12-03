@@ -114,6 +114,7 @@
         data: { type: entry.type, ...entry.data },
       }),
     );
+    entries.push(...publicDeaths(context));
     if (context.speechTurn)
       entries.push({
         id: 'current-turn',
@@ -190,8 +191,24 @@
     SPEECH_OPPORTUNITY: '发言机会陈述与实际顺序矛盾',
     SPEECH_CHRONOLOGY: '发言先后关系与实际顺序矛盾',
     SPEECH_REMAINING_TURNS: '本批后续发言安排与当前阶段矛盾',
-    SPEECH_SEAT_MISMATCH: '自报席位与本人席位矛盾',
+    SPEECH_PUBLIC_DEATH: '出局陈述与正式公开记录矛盾',
   };
+  function privateActionClaim(text, value) {
+    if (/被守|被救|获救|救我|守我|守护成功|守住|守救|同守同救/u.test(text)) return false;
+    const action =
+      value === 'guarded'
+        ? /空守|守(?:护)?(?:了|过)?(?:自己|\d|[一二三四五六七八九十])/u
+        : /(?:救(?:了|过)?|解药(?:救(?:了)?)?)(?:自己|\d|[一二三四五六七八九十])/u;
+    if (!action.test(text)) return null;
+    if (
+      /(?:\d{1,2}|十[一二]?|[一二三四五六七八九])号(?:玩家)?(?:说|声称|守|救|用)|[你他她](?:守|救|用)/u.test(
+        text,
+      )
+    )
+      return null;
+    return true;
+  }
+
   function audit(action, context, review) {
     validateReview(review, action.speech, context);
     const evidence = catalog(context);
@@ -208,7 +225,7 @@
         expected;
       if (
         claim.certainty !== 'certain' ||
-        ['inference', 'quotation', 'role_claim'].includes(claim.kind)
+        ['inference', 'quotation', 'role_claim', 'self_seat'].includes(claim.kind)
       ) {
         checks.push({
           origin,
@@ -274,12 +291,59 @@
                     data.victimVisible === true &&
                     targetMatches
                   );
+                case 'guarded':
+                  return (
+                    context.role === '守卫' &&
+                    privateActionClaim(claim.text, 'guarded') === true &&
+                    data.type === 'guard-action' &&
+                    targetMatches
+                  );
+                case 'saved':
+                  return (
+                    context.role === '女巫' &&
+                    privateActionClaim(claim.text, 'saved') === true &&
+                    data.type === 'witch-action' &&
+                    data.save === true &&
+                    notices.some(
+                      ({ data: observation }) =>
+                        observation.type === 'witch-observation' &&
+                        observation.victimVisible === true &&
+                        observation.target === claim.targetSeat,
+                    )
+                  );
                 case 'can_shoot':
                   return data.type === 'hunter-opportunity' && data.canShoot === true;
                 default:
                   return false;
               }
             });
+            if (
+              claim.value === 'saved' &&
+              context.role === '女巫' &&
+              !notices.some(({ data }) => data.type === 'witch-action') &&
+              privateActionClaim(claim.text, 'saved') === true
+            )
+              matches ||= (context.potionHistory || []).some(
+                (entry) =>
+                  entry.round === claim.round &&
+                  entry.type === 'save' &&
+                  entry.target === claim.targetSeat,
+              );
+            if (
+              claim.value === 'guarded' &&
+              context.role === '守卫' &&
+              !notices.some(({ data }) => data.type === 'guard-action') &&
+              privateActionClaim(claim.text, 'guarded') === true
+            )
+              matches = (context.guardHistory || []).some(
+                (entry) => entry.round === claim.round && entry.target === claim.targetSeat,
+              );
+            if (
+              ['guarded', 'saved'].includes(claim.value) &&
+              privateActionClaim(claim.text, claim.value) === null
+            ) {
+              break;
+            }
             if (
               [
                 'good',
@@ -297,12 +361,6 @@
           }
           break;
         }
-        case 'self_seat':
-          rule = 'SPEECH_SEAT_MISMATCH';
-          if (claim.subjectSeat !== null)
-            supported = (claim.subjectSeat === context.seat) === claim.affirmed;
-          expected = { seat: context.seat };
-          break;
         case 'remaining_turns': {
           rule = 'SPEECH_REMAINING_TURNS';
           const turn = context.speechTurn;
@@ -446,46 +504,10 @@
     return speech.normalize('NFKC').replace(/“[^”]*”|「[^」]*」|『[^』]*』|"[^"\n]*"/gu, '');
   }
 
-  function hasWrongSpeechSeat(speech, context) {
-    const text = unquotedSpeech(speech).trimStart();
-    const claims = [
-      ...text.matchAll(
-        /(?:^|[，,。！？!?\n])\s*(?:我\s*(?:(?:才是|就是|是)\s*)?|这里是\s*|这边是\s*|现在是\s*)第?\s*(\d{1,2}|十[一二]?|[一二三四五六七八九])\s*号(?:玩家)?/gu,
-      ),
-    ];
-    const bareClaim = text.match(/^(\d{1,2}|十[一二]?|[一二三四五六七八九])\s*号(?:玩家)?/u);
-    if (bareClaim) claims.push(bareClaim);
-    for (const claim of claims) {
-      const seat = speechSeatNumber(claim[1]);
-      if (seat === context.seat) continue;
-      const rest = text.slice(claim.index + claim[0].length).trimStart();
-      const claimedName = context.players
-        .find((player) => player.seat === seat)
-        ?.name?.normalize('NFKC');
-      const delimiter = /^(?:$|[,.!?;:、。！？…])/u;
-      const hasName =
-        claimedName &&
-        rest.startsWith(claimedName) &&
-        delimiter.test(rest.slice(claimedName.length).trimStart());
-      if (claim === bareClaim) {
-        // A bare seat label needs a self-introduction and cannot simply address another player.
-        if (/我(?:先)?(?:回应|回答|问|请问)[你您]/u.test(rest)) continue;
-        if (
-          (hasName || delimiter.test(rest)) &&
-          /^[\s\S]{0,16}?[，,。:：]\s*我(?:来|先(?:说|讲|回应)|接着|开始|本轮(?:想|先)|这轮(?:想|先))/u.test(
-            rest,
-          )
-        )
-          return true;
-      } else if (delimiter.test(rest) || hasName) return true;
-    }
-    return false;
-  }
-
   function speechRoundReference(text, currentRound) {
     const markers = [
       ...text.matchAll(
-        /第(\d{1,2}|十[一二]?|[一二三四五六七八九])(?:轮|天|夜)|前天|前两轮|昨天|昨日|上一轮|上轮|首夜|第一晚|今天|本轮|这轮|昨夜|昨晚|今夜|今晚/gu,
+        /第(\d{1,2}|十[一二]?|[一二三四五六七八九])(?:轮|天|夜|晚)|前天|前两轮|昨天|昨日|上一轮|上轮|首夜|第一晚|今天|今日|本轮|这一轮|这轮|昨夜|昨晚|今夜|今晚/gu,
       ),
     ];
     const last = markers.at(-1);
@@ -863,6 +885,128 @@
     );
   }
 
+  function publicDeaths(context) {
+    const deaths = [];
+    (context.publicEvents || []).forEach((event, index) => {
+      if (!Number.isInteger(event.round) || event.round > context.round) return;
+      let seats = [];
+      let timing;
+      const night = event.text?.match(/^天亮了。((?:\d{1,2} 号)(?:、\d{1,2} 号)*)玩家昨夜出局。$/u);
+      const exile = event.text?.match(/^(\d{1,2}) 号玩家被投票放逐。$/u);
+      const hunter = event.text?.match(/^\d{1,2} 号猎人发动技能，带走 (\d{1,2}) 号玩家。$/u);
+      if (night) {
+        timing = 'night';
+        seats = [...night[1].matchAll(/(\d{1,2}) 号/gu)].map((match) => Number(match[1]));
+      } else if (exile) {
+        timing = 'exile';
+        seats = [Number(exile[1])];
+      } else if (event.kind === 'hunter-result' && Number.isInteger(event.target)) {
+        timing = 'hunter';
+        seats = [event.target];
+      } else if (hunter) {
+        timing = 'hunter';
+        seats = [Number(hunter[1])];
+      }
+      for (const seat of seats) {
+        if (!(context.players || []).some((player) => player.seat === seat)) continue;
+        deaths.push({
+          id: 'public-death-' + (index + 1) + '-' + seat,
+          kind: 'public_death',
+          round: event.round,
+          stage: timing === 'night' ? 'night' : 'discussion',
+          subjectSeat: seat,
+          data: { timing },
+        });
+      }
+    });
+    return deaths;
+  }
+
+  function publicDeathFacts(speech, context) {
+    const issues = [];
+    const repairs = [];
+    const deaths = publicDeaths(context);
+    const number = '(?:\\d{1,2}|十[一二]?|[一二三四五六七八九])';
+    const time =
+      '(?:第' +
+      number +
+      '(?:夜|晚|轮|天)|首夜|昨夜|昨晚|今夜|今晚|昨天|昨日|今天|今日|本轮|这轮|这一轮|上一轮|上轮|前天|前两轮)';
+    const seat = '(?<seat>' + number + ')\\s*号(?:玩家)?';
+    const action =
+      '(?<action>被(?:投票)?放逐|被猎人(?:开枪)?带走|被带走|出局|死亡|死了|倒牌)(?:了)?';
+    const patterns = [
+      new RegExp('(?<time>' + time + ')\\s*(?:是)?' + seat + '(?:已经|也|就|才)?' + action, 'gu'),
+      new RegExp(seat + '(?:在|是|于)?(?<time>' + time + ')(?:已经|也|就|才)?' + action, 'gu'),
+    ];
+    // Preserve source offsets so a correction only touches the matched time marker.
+    const visible = speech.replace(/“[^”]*”|「[^」]*」|『[^』]*』|"[^"\n]*"/gu, (quote) =>
+      ' '.repeat(quote.length),
+    );
+    for (const sentence of visible.matchAll(/[^。！？!?；;\n]+[。！？!?；;]?/gu)) {
+      if (/[？?]|如果|假如|假设|要是/u.test(sentence[0])) continue;
+      for (const clause of sentence[0].matchAll(/[^，,]+/gu)) {
+        if (
+          /可能|也许|或许|是否|会不会|难道|不|没|未|并非|说|声称|认为|听说|记错|记岔/u.test(
+            clause[0],
+          )
+        )
+          continue;
+        for (const pattern of patterns) {
+          for (const match of clause[0].matchAll(pattern)) {
+            const subjectSeat = speechSeatNumber(match.groups.seat);
+            const records = deaths.filter((entry) => entry.subjectSeat === subjectSeat);
+            if (records.length !== 1) continue;
+            const record = records[0];
+            const marker = match.groups.time;
+            const explicit = marker.match(new RegExp('^第(' + number + ')(?:夜|晚|轮|天)$', 'u'));
+            const round = explicit
+              ? speechSeatNumber(explicit[1])
+              : speechRoundReference(marker, context.round);
+            const actionTiming = /放逐/u.test(match.groups.action)
+              ? 'exile'
+              : /带走/u.test(match.groups.action)
+                ? 'hunter'
+                : null;
+            const timing = /夜|晚/u.test(marker) ? 'night' : actionTiming;
+            const wrongTiming =
+              (timing !== null && timing !== record.data.timing) ||
+              (actionTiming !== null && actionTiming !== record.data.timing);
+            if (round === record.round && !wrongTiming) continue;
+            const detail = {
+              rule: 'SPEECH_PUBLIC_DEATH',
+              text: match[0],
+              round: record.round,
+              stage: record.stage,
+              evidenceRefs: [record.id],
+              expected: { seat: subjectSeat, round: record.round, timing: record.data.timing },
+            };
+            if (wrongTiming || round === null || round > context.round) {
+              issues.push(detail);
+              continue;
+            }
+            const replacement = '第' + record.round + (/夜|晚/u.test(marker) ? '夜' : '轮');
+            const start = sentence.index + clause.index + match.index + match[0].indexOf(marker);
+            repairs.push({
+              text: marker,
+              replacement,
+              start,
+              code: 'PUBLIC_DEATH_CORRECTED',
+              reason: '明确的出局轮次与正式公开记录不一致',
+              evidenceRefs: [record.id],
+            });
+          }
+        }
+      }
+    }
+    let correctedSpeech = speech;
+    for (const repair of [...repairs].sort((a, b) => b.start - a.start))
+      correctedSpeech =
+        correctedSpeech.slice(0, repair.start) +
+        repair.replacement +
+        correctedSpeech.slice(repair.start + repair.text.length);
+    return { issues, repairs, correctedSpeech };
+  }
+
   function localPublicFacts(speech, context) {
     const warnings = [];
     const repairs = [];
@@ -951,7 +1095,14 @@
           });
       }
     }
-    return { correctedSpeech, repairs, warnings };
+    const deathFacts = publicDeathFacts(correctedSpeech, context);
+    repairs.push(...deathFacts.repairs);
+    return {
+      correctedSpeech: deathFacts.correctedSpeech,
+      repairs,
+      warnings,
+      issues: deathFacts.issues,
+    };
   }
 
   function localAudit(action, context) {
@@ -1008,13 +1159,7 @@
     report.warnings.push(...publicFacts.warnings);
     report.repairs = publicFacts.repairs;
     report.correctedSpeech = publicFacts.correctedSpeech;
-    const issues = speechFactIssues(action.speech, context);
-    if (hasWrongSpeechSeat(action.speech, context))
-      issues.unshift({
-        rule: 'SPEECH_SEAT_MISMATCH',
-        text: action.speech,
-        expected: { seat: context.seat },
-      });
+    const issues = [...speechFactIssues(action.speech, context), ...publicFacts.issues];
     for (const issue of report.issues) {
       const confirmed = issues.find(
         (found) => found.rule === issue.rule && found.text?.includes(issue.text),
@@ -1072,11 +1217,11 @@
     return report;
   }
   const claimInstructions =
-    'claims仅申报需要核验的票型、系统通知、座号、发言机会、先后顺序和剩余发言事实。普通推理、怀疑、策略、角色主张和转述无需逐项申报。text必须逐字截取正文，每条只含一个独立事实。' +
-    'kind可用vote已完成票型、intention投票意向、notification自称系统通知、opportunity发言机会、chronology先后顺序、remaining_turns本批后续发言、self_seat本人席位、role_claim诈身份或角色结果、inference判断、quotation转述。' +
+    'claims仅申报需要核验的票型、系统通知、本人行动、发言机会、先后顺序和剩余发言事实。普通推理、怀疑、策略、角色主张和转述无需逐项申报。text必须逐字截取正文，每条只含一个独立事实。' +
+    'kind可用vote已完成票型、intention投票意向、notification自称系统通知、opportunity发言机会、chronology先后顺序、remaining_turns本批后续发言、role_claim诈身份或角色结果、inference判断、quotation转述。' +
     'source分别使用official正式记录、public_speech公开原话、private_notice系统私有通知、player_claim玩家身份主张、inference推测。certainty使用certain确定陈述、uncertain推测、hypothetical假设。' +
     'round用绝对轮次，stage投票用initial/pk，发言用discussion/pk/lastWords，夜间用night。subjectSeat是行为者或通知接收者，targetSeat是目标，可无则null。' +
-    'value在vote用cast表示实际投向（弃票targetSeat为null），eligible/ineligible仅表示有无资格，intention用past/current/future，notification用good/wolf/saved/guarded/wolf_target/witch_victim/can_shoot，opportunity用had_turn，remaining_turns用has_following，其余null。' +
+    'value在vote用cast表示实际投向（弃票targetSeat为null），eligible/ineligible仅表示有无资格，intention用past/current/future，notification用good/wolf/saved/guarded/wolf_target/witch_victim/can_shoot，opportunity用had_turn，remaining_turns用has_following，其余null。guarded表示本人选择守护目标，saved表示本人对目标使用解药，须对应本人行动记录；被守或被救者不会因此收到系统通知。本人座号仅填写speakerSeat，无需在claims重复申报。' +
     'affirmed为陈述肯定或否定，否定用false。evidenceRefs引用context.factCatalog.entries的id。opportunity第一个引用是被回应的锚点发言，chronology依次引用声称在前和在后的两条发言。' +
     '已有投票意向与完成投票分别申报。允许诈身份及编角色结果，引用系统通知或正式票型必须对应本人可见证据。无事实陈述时claims可为空。';
   function correction(action, report) {
@@ -1096,7 +1241,6 @@
     audit,
     localAudit,
     speechFactIssues,
-    hasWrongSpeechSeat,
     claimInstructions,
     correction,
     ruleMessages,

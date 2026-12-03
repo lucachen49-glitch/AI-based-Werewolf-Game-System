@@ -67,6 +67,11 @@ const validationRules = {
     expected: 'visible_system_notification',
     reason: '系统私有通知来源与可见记录不符',
   },
+  SPEECH_PUBLIC_DEATH: {
+    field: 'speech',
+    expected: 'official_public_death_history',
+    reason: '出局陈述与正式公开记录矛盾',
+  },
   SPEECH_SELF_VOTE: {
     field: 'speech',
     expected: 'official_self_vote_history',
@@ -230,6 +235,7 @@ function safeValidation(input) {
     const speechRules = new Set([
       'SPEECH_SEAT_MISMATCH',
       'SPEECH_PRIVATE_SOURCE',
+      'SPEECH_PUBLIC_DEATH',
       'SPEECH_CHRONOLOGY',
       'SPEECH_SELF_VOTE',
       'SPEECH_OPPORTUNITY',
@@ -241,7 +247,8 @@ function safeValidation(input) {
       .map((issue) => {
         const detail = { rule: issue.rule };
         if (Number.isSafeInteger(issue.round) && issue.round >= 1) detail.round = issue.round;
-        if (['discussion', 'pk', 'lastWords'].includes(issue.stage)) detail.stage = issue.stage;
+        if (['discussion', 'pk', 'lastWords', 'night'].includes(issue.stage))
+          detail.stage = issue.stage;
         if (Array.isArray(issue.relatedSeats))
           detail.relatedSeats = issue.relatedSeats
             .slice(0, 2)
@@ -316,6 +323,8 @@ function safeSpeechAudit(input) {
   ];
   const expectedFields = [
     'evidenceRef',
+    'round',
+    'timing',
     'target',
     'eligible',
     'visibleNoticeRefs',
