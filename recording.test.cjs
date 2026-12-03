@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
+const vm = require('node:vm');
 const { createServer } = require('./server.cjs');
 const { run, inspect } = require('./video-media.cjs');
 const { recordingLatestPlayback, recordingStatusForJobs } = require('./recording.js');
@@ -432,4 +433,164 @@ test('录屏启动校验完整取景框，拒绝截断比例并容纳像素取�
   assert.equal(surface.matchesFrame(608, 1080, rect), true);
   assert.equal(surface.matchesFrame(642, 1080, rect), false);
   assert.equal(surface.matchesFrame(0, 0, rect), false);
+});
+
+test('裁剪录屏逐帧复制完整画面并释放回调，非裁剪录屏跟随布局更新', async () => {
+  const source = await fs.readFile(path.join(__dirname, 'recording-surface.js'), 'utf8');
+  for (const cropped of [true, false]) {
+    const callbacks = new Map();
+    let nextCallback = 0,
+      layoutReads = 0,
+      paused = false,
+      stopped = false;
+    const schedule = (callback) => {
+      callbacks.set(++nextCallback, callback);
+      return nextCallback;
+    };
+    const nextFrame = () => {
+      const [id, callback] = callbacks.entries().next().value;
+      callbacks.delete(id);
+      callback();
+    };
+    const draws = [],
+      audio = {},
+      outputAudio = [];
+    const video = {
+      videoWidth: 540,
+      videoHeight: 960,
+      play: async () => {},
+      pause: () => {
+        paused = true;
+      },
+      requestVideoFrameCallback: schedule,
+      cancelVideoFrameCallback: (id) => callbacks.delete(id),
+    };
+    const canvas = {
+      getContext: () => ({ fillRect() {}, drawImage: (...args) => draws.push(args) }),
+      captureStream: (fps) => {
+        assert.equal(fps, 30);
+        return {
+          addTrack: (track) => outputAudio.push(track),
+          getVideoTracks: () => [
+            {
+              stop: () => {
+                stopped = true;
+              },
+            },
+          ],
+        };
+      },
+    };
+    const context = vm.createContext({
+      document: { createElement: (name) => (name === 'video' ? video : canvas) },
+      innerWidth: 540,
+      innerHeight: 960,
+      setTimeout,
+      clearTimeout,
+    });
+    vm.runInContext(source, context);
+    const frame = {
+      getBoundingClientRect: () => {
+        layoutReads++;
+        return { x: 10, y: 20, width: 270, height: 480 };
+      },
+    };
+    const pending = context.NightfallRecordingSurface.create(
+      { getAudioTracks: () => [audio] },
+      frame,
+      { cropped },
+    );
+    await new Promise(setImmediate);
+    if (cropped) {
+      nextFrame();
+      nextFrame();
+    }
+    const surface = await pending;
+    assert.equal(canvas.width, 1080);
+    assert.equal(canvas.height, 1920);
+    assert.deepEqual(outputAudio, [audio]);
+    const readsAfterStart = layoutReads;
+    nextFrame();
+    assert.equal(layoutReads, readsAfterStart + (cropped ? 0 : 1));
+    assert.deepEqual(
+      draws.at(-1).slice(1),
+      cropped ? [0, 0, 540, 960, 0, 0, 1080, 1920] : [10, 20, 270, 480, 0, 0, 1080, 1920],
+    );
+    surface.stop();
+    assert.equal(callbacks.size, 0);
+    assert.equal(video.srcObject, null);
+    assert.equal(paused, true);
+    assert.equal(stopped, true);
+  }
+});
+
+test('录屏启动限制采集帧率，优先 VP8 并兼容其他可用编码', async () => {
+  const source = await fs.readFile(path.join(__dirname, 'recording.js'), 'utf8');
+  for (const mime of ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm']) {
+    let captureOptions,
+      recorderOptions,
+      timeslice,
+      cropped = false;
+    const track = {
+      getCaptureHandle: () => ({ handle: 'capture', origin: 'http://localhost' }),
+      getSettings: () => ({ displaySurface: 'browser' }),
+      cropTo: async () => {
+        cropped = true;
+      },
+      addEventListener() {},
+    };
+    const stream = { getVideoTracks: () => [track], getAudioTracks: () => [{}] };
+    const context = vm.createContext({
+      epoch: 1,
+      size: 12,
+      selectedStoryId: '',
+      crypto: { randomUUID: () => 'capture' },
+      location: { origin: 'http://localhost' },
+      navigator: {
+        mediaDevices: {
+          setCaptureHandleConfig() {},
+          getDisplayMedia: async (options) => {
+            captureOptions = options;
+            return stream;
+          },
+        },
+      },
+      requestAnimationFrame: (callback) => callback(),
+      setInterval: () => 1,
+      document: { getElementById: () => ({}) },
+      CropTarget: { fromElement: async () => ({}) },
+      NightfallRecordingSurface: { create: async () => ({ stream, metadata: {} }) },
+      MediaRecorder: class {
+        static isTypeSupported(type) {
+          return type === mime || type === 'video/webm';
+        }
+        constructor(input, options) {
+          assert.equal(input, stream);
+          recorderOptions = options;
+        }
+        start(interval) {
+          timeslice = interval;
+        }
+      },
+    });
+    vm.runInContext(source, context);
+    vm.runInContext(
+      [
+        'autoRecording = true;',
+        'recordingUpdateControls = () => {};',
+        'recordingUpdateLatestPlayback = () => {};',
+        'recordingStatus = () => {};',
+        'refreshRecordings = async () => {};',
+        'setPortraitMode = () => {};',
+        "recordingRequest = async () => ({ id: 'test' });",
+      ].join('\n'),
+      context,
+    );
+    assert.equal(await context.prepareRecording(1), true);
+    assert.equal(captureOptions.video.frameRate.ideal, 30);
+    assert.equal(captureOptions.video.frameRate.max, 30);
+    assert.equal(recorderOptions.mimeType, mime);
+    assert.equal(cropped, true);
+    assert.equal(timeslice, 3000);
+  }
 });

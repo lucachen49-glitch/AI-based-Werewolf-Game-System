@@ -427,7 +427,7 @@ async function prepareRecording(token) {
     });
     // This call is made directly from the click handler, before awaiting any work.
     stream = await navigator.mediaDevices.getDisplayMedia({
-      video: { displaySurface: 'browser' },
+      video: { displaySurface: 'browser', frameRate: { ideal: 30, max: 30 } },
       audio: true,
       preferCurrentTab: true,
       selfBrowserSurface: 'include',
@@ -461,7 +461,7 @@ async function prepareRecording(token) {
       recordingJSON({ roomSize: size, story: !!selectedStoryId, capture: surface.metadata }),
     );
     if (token !== epoch) throw Error('对局已重置，请重新开始。');
-    const mime = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find(
+    const mime = ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm'].find(
       (type) => MediaRecorder.isTypeSupported(type),
     );
     if (!mime) throw Error('浏览器无法创建录像，请关闭自动录屏后开始。');

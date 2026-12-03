@@ -111,14 +111,15 @@
     }
     function draw() {
       if (stopped) return;
-      const rect = frame.getBoundingClientRect();
-      lastRegion = region(
-        video.videoWidth,
-        video.videoHeight,
-        rect,
-        { width: innerWidth, height: innerHeight },
-        cropped,
-      );
+      lastRegion = cropped
+        ? { x: 0, y: 0, width: video.videoWidth, height: video.videoHeight }
+        : region(
+            video.videoWidth,
+            video.videoHeight,
+            frame.getBoundingClientRect(),
+            { width: innerWidth, height: innerHeight },
+            false,
+          );
       context.fillStyle = '#191310';
       context.fillRect(0, 0, width, height);
       const r = lastRegion;
