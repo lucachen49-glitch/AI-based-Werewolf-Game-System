@@ -88,7 +88,7 @@
           <div class="top-actions">
             <button class="icon-btn" id="soundBtn" title="声音开关">◒</button>
             <button class="profile-chip" id="profileBtn" title="配置 1 号席位">
-              <span class="mini-avatar">🦊</span><span>岚</span><span class="chevron">⌄</span>
+              <span class="mini-avatar">🦊</span><span>唐小梨</span><span class="chevron">⌄</span>
             </button>
           </div>
         </header>
@@ -627,14 +627,34 @@
           当前用户加密保存。新输入的密钥仅保留在当前页面内存中，刷新后由服务端引用。 直接打开 HTML
           文件时，密钥仅在当前页面使用。取消勾选并保存可删除已存密钥。
         </p>
-        <label class="full-label"
-          >人物性格<textarea
-            id="personalityInput"
-            maxlength="500"
-            rows="2"
-            placeholder="例如：谨慎、爱分析票型，偶尔幽默"
-          ></textarea>
-        </label>
+        <section class="personality-settings" aria-labelledby="personalitySettingsTitle">
+          <h3 id="personalitySettingsTitle">人物性格与幽默</h3>
+          <p>用于 API Agent 的游戏发言，可随时调整人物的表达方式。</p>
+          <label class="full-label">性格预设<select id="personalityPresetInput"></select></label>
+          <label class="full-label"
+            >性格特点<textarea
+              id="personalityInput"
+              maxlength="500"
+              rows="3"
+              placeholder="描述说话习惯、互动方式与人物特点"
+            ></textarea>
+          </label>
+          <label class="humor-label" for="humorLevelInput"
+            >幽默程度<output id="humorLevelValue" for="humorLevelInput"></output
+          ></label>
+          <input
+            id="humorLevelInput"
+            type="range"
+            min="0"
+            max="4"
+            step="1"
+            aria-describedby="humorLevelDescription"
+          />
+          <div class="humor-scale" aria-hidden="true">
+            <span>严肃认真</span><span>喜剧拉满</span>
+          </div>
+          <p id="humorLevelDescription" aria-live="polite"></p>
+        </section>
         <section class="voice-settings" aria-labelledby="voiceSettingsTitle">
           <h3 id="voiceSettingsTitle">♫ 这位玩家的声音</h3>
           <p>声音跟随人物形象，与随机分配的身份无关。已手动设置的声音继续保留。</p>

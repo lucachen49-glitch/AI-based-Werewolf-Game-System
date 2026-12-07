@@ -23,19 +23,66 @@ function readLocalProfileRecord() {
   return { profiles, savedAt };
 }
 
+function personalitySettings(profile, seat) {
+  const fallback = PERSONALITY_PRESETS[seat];
+  const preset = PERSONALITY_PRESETS.find((item) => item.id === profile.personalityPreset);
+  const personality =
+    (typeof profile.personality === 'string' && profile.personality.trim().slice(0, 500)) ||
+    (preset || fallback).description;
+  const matchingPreset = preset || fallback;
+  return {
+    personality,
+    personalityPreset:
+      profile.personalityPreset !== 'custom' && personality === matchingPreset.description
+        ? matchingPreset.id
+        : 'custom',
+    humorLevel:
+      Number.isInteger(profile.humorLevel) && profile.humorLevel >= 0 && profile.humorLevel <= 4
+        ? profile.humorLevel
+        : DEFAULT_HUMOR_LEVELS[seat],
+  };
+}
+
+function fillPersonalityForm(profile) {
+  // eslint-disable-next-line no-unsanitized/property -- Preset labels and identifiers are escaped.
+  $('personalityPresetInput').innerHTML =
+    PERSONALITY_PRESETS.map(
+      (preset) => `<option value="${esc(preset.id)}">${esc(preset.label)}</option>`,
+    ).join('') + '<option value="custom">自定义</option>';
+  $('personalityPresetInput').value = profile.personalityPreset;
+  $('personalityInput').value = profile.personality;
+  $('humorLevelInput').value = String(profile.humorLevel);
+  updateHumorLevel();
+}
+
+function applyPersonalityPreset() {
+  const preset = PERSONALITY_PRESETS.find((item) => item.id === $('personalityPresetInput').value);
+  if (preset) $('personalityInput').value = preset.description;
+}
+
+function updateHumorLevel() {
+  const level = Number($('humorLevelInput').value);
+  const humor = HUMOR_LEVELS[level];
+  $('humorLevelValue').textContent = humor.label;
+  $('humorLevelDescription').textContent = humor.description;
+  $('humorLevelInput').setAttribute('aria-valuetext', humor.label);
+}
+
 function buildProfiles(saved) {
   const source = Array.isArray(saved) || (saved && typeof saved === 'object') ? saved : {};
   return Array.from({ length: 12 }, (_, i) => {
     const stored = source[i] && typeof source[i] === 'object' ? source[i] : {};
     const rememberKey = stored.rememberKey !== false;
     const reasoningEffort = NightfallAgentRequest.normalizeReasoningEffort(stored.reasoningEffort);
+    const migratedPersonality =
+      !stored.personalityPreset && stored.personality === LEGACY_PERSONALITIES[i % 6]
+        ? { ...stored, personality: PERSONALITIES[i] }
+        : stored;
     return {
-      name: NAMES[i],
       avatar: AVATARS[i],
       control: 'local',
       endpoint: '',
       model: '',
-      personality: PERSONALITIES[i % 6],
       ...stored,
       reasoningEffort,
       profileSeat: i + 1,
@@ -44,6 +91,8 @@ function buildProfiles(saved) {
       keyRevision: stored.keyRevision || 0,
       voiceKeyRevision: stored.voiceKeyRevision || 0,
       ...Voices.settings(stored, i),
+      name: !stored.name || stored.name === LEGACY_NAMES[i] ? NAMES[i] : stored.name,
+      ...personalitySettings(migratedPersonality, i),
       historyContext: 'full',
       avatar: Avatar.normalize(stored.avatar, i),
       voiceMatch: Manor.voiceMatchMode(stored, i, Voices.defaults(i)),
@@ -338,7 +387,7 @@ function openAgent(id) {
   $('rememberKeyInput').checked = p.rememberKey;
   $('keyInput').type = 'password';
   $('showKey').textContent = '显示';
-  $('personalityInput').value = p.personality;
+  fillPersonalityForm(p);
   $('avatarUpload').value = '';
   fillVoiceForm(p, id);
   fillManorForm(p, id);
@@ -411,7 +460,14 @@ function modalProfile() {
     historyContext: 'full',
     key: $('keyInput').value.trim(),
     rememberKey: $('rememberKeyInput').checked,
-    personality: $('personalityInput').value.trim() || PERSONALITIES[selectedAgent % 6],
+    ...personalitySettings(
+      {
+        personality: $('personalityInput').value,
+        personalityPreset: $('personalityPresetInput').value,
+        humorLevel: Number($('humorLevelInput').value),
+      },
+      selectedAgent,
+    ),
     ...voiceForm(),
     connection: 'untested',
     connectionError: '',
@@ -626,7 +682,7 @@ function saveAgent() {
   }
   if (
     agentPending?.id === selectedAgent &&
-    (preparationChanged || connectionSignature(previous) !== connectionSignature(p))
+    speechConfigSignature(previous) !== speechConfigSignature(p)
   ) {
     agentPending.stopCode = 'AGENT_CONFIG_CHANGED';
     agentPending.controller.abort();

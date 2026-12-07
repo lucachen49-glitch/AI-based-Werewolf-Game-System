@@ -1061,7 +1061,8 @@ test('六与十二人手动暂停期间保留同一成功结果，继续后仅�
         count +
         ');game.start();game.phase="voting";busy=true;turnDelay=0;profiles[0].control="api";profiles[0].endpoint="https://example.test";profiles[0].model="same"',
     );
-    context.fetch = async () => {
+    context.fetch = async (url) => {
+      if (url === '/api/agent-events') return { ok: true };
       n++;
       return new Promise((resolve) => (release = resolve));
     };
@@ -1597,7 +1598,10 @@ test('停止提前等待仅取消目标请求，当前播放保留并在目标�
   playbacks[0].finish();
   await until(() => read('!!apiWaiting'));
   assert.equal(read('apiWaiting.code'), 'AGENT_WAIT_CANCELLED');
-  assert.equal(events[0].requestId, chat[1].body.requestId);
+  assert.equal(
+    events.find((event) => event.code === 'AGENT_WAIT_CANCELLED').requestId,
+    chat[1].body.requestId,
+  );
   read('retryAPI()');
   await until(() => chat.length === 3);
   chat[2].speech('确认后重试');

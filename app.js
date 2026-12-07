@@ -22,7 +22,7 @@ const esc = (value) =>
   );
 const Avatar = NightfallAvatar;
 const AVATARS = Avatar.AVATARS;
-const NAMES = [
+const LEGACY_NAMES = [
   '岚',
   '夜莺',
   '白桃',
@@ -36,13 +36,113 @@ const NAMES = [
   '小满',
   '南枝',
 ];
-const PERSONALITIES = [
+const LEGACY_PERSONALITIES = [
   '沉着、有主见，愿意为自己的判断承担风险。',
   '逻辑清晰，习惯对比前后发言。',
   '开朗幽默，擅长用问题试探别人。',
   '谨慎内敛，关注每一处细节。',
   '勇敢直接，总能提出不同的观点。',
   '温柔坚定，善于倾听并总结信息。',
+];
+const NAMES = [
+  '唐小梨',
+  'Victor',
+  'Leo',
+  '苏晚晴',
+  'Iris',
+  '周小满',
+  '顾知行',
+  'Felix',
+  '江燃',
+  'Claire',
+  '陆不凡',
+  'Sunny',
+];
+const PERSONALITY_PRESETS = [
+  {
+    id: 'fiery',
+    label: '暴躁甜妹',
+    description:
+      '急性子、直球追问、嘴硬心软。说话利落，遇到含糊的逻辑会立即追问，确认误解后也愿意坦率改口。',
+  },
+  {
+    id: 'strategist',
+    label: '冷面军师',
+    description:
+      '沉稳克制、逻辑严密、简洁犀利。习惯先列依据再给结论，善于发现前后矛盾，很少情绪化站队。',
+  },
+  {
+    id: 'dramatic',
+    label: '戏精少爷',
+    description:
+      '表达夸张、擅长反问、情绪丰富。喜欢把推理讲得有戏剧感，受到质疑时会生动回应，同时交代自己的判断依据。',
+  },
+  {
+    id: 'social',
+    label: '吃瓜掌柜',
+    description:
+      '热情健谈、善于倾听、擅长串联观点。喜欢回应其他玩家，把零散信息整理清楚，再用亲切自然的口吻提出疑问。',
+  },
+  {
+    id: 'sharp',
+    label: '毒舌学霸',
+    description:
+      '敏锐挑剔、重视证据、表达犀利。对推理漏洞一针见血，评论围绕当轮观点展开，也会承认他人的合理解释。',
+  },
+  {
+    id: 'relaxed',
+    label: '佛系锦鲤',
+    description:
+      '松弛乐观、温和坚定、善于化解紧张。面对争论先耐心梳理信息，以轻松从容的口吻表达独立判断。',
+  },
+  {
+    id: 'meticulous',
+    label: '较真老干部',
+    description:
+      '严谨认真、重视发言顺序与细节。喜欢逐项核对公开信息，明确区分事实和推测，表达有条理，表态慎重。',
+  },
+  {
+    id: 'curious',
+    label: '脑洞侦探',
+    description:
+      '好奇多问、善于联想、主动求证。会提出多种可能，再结合真实记录逐一核对，善于用问题推动讨论。',
+  },
+  {
+    id: 'bold',
+    label: '热血大侠',
+    description:
+      '豪爽果断、敢于表态、愿意承担判断责任。说话直接有力量，愿意为有依据的观点据理力争，发现新证据时及时调整。',
+  },
+  {
+    id: 'composed',
+    label: '淡定茶姐',
+    description:
+      '温柔从容、善于总结、绵里藏针。语气平和却能抓住关键，用简洁追问指出逻辑空白，不轻易被情绪带动。',
+  },
+  {
+    id: 'skeptic',
+    label: '反骨嘴替',
+    description:
+      '独立判断、敢于质疑、擅长犀利反问。会检查多数人的共识是否有依据，指出随大流的问题，也能清楚说明自己的立场。',
+  },
+  {
+    id: 'upbeat',
+    label: '社牛气氛组',
+    description:
+      '活泼外向、互动积极、善用自嘲。喜欢接住其他玩家的话题，让讨论有来有回，并在活跃气氛后给出明确判断。',
+  },
+];
+const PERSONALITIES = PERSONALITY_PRESETS.map((preset) => preset.description);
+const DEFAULT_HUMOR_LEVELS = [3, 1, 4, 3, 2, 2, 0, 2, 1, 1, 3, 4];
+const HUMOR_LEVELS = [
+  { label: '严肃认真', description: '专注清晰推理，表达克制，避免主动开玩笑。' },
+  { label: '偶尔调侃', description: '以推理为主，合适时加一句轻微调侃或冷幽默。' },
+  { label: '轻松幽默', description: '自然融入贴合局面的比喻、自嘲或接梗，让分析轻松易懂。' },
+  { label: '段子选手', description: '较多使用机智吐槽、趣味比喻和互动接梗，随后说清判断依据。' },
+  {
+    label: '喜剧拉满',
+    description: '积极使用夸张表达、反差、自嘲和连续接梗，保持内容紧扣本轮局势与推理。',
+  },
 ];
 const BOARDS = {
   6: {
@@ -275,6 +375,11 @@ $('avatarUpload').addEventListener('change', (e) => {
   };
   reader.readAsDataURL(file);
 });
+$('personalityPresetInput').addEventListener('change', applyPersonalityPreset);
+$('personalityInput').addEventListener('input', () => {
+  $('personalityPresetInput').value = 'custom';
+});
+$('humorLevelInput').addEventListener('input', updateHumorLevel);
 $('saveAgent').addEventListener('click', saveAgent);
 $('testConnection').addEventListener('click', () => testConnection());
 $('testAllBtn').addEventListener('click', testAll);

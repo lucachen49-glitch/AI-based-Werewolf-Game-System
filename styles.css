@@ -3625,3 +3625,41 @@ button {
   border-color: #75d8b7;
   color: #9ae8cc;
 }
+
+.personality-settings {
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.personality-settings h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+.personality-settings p {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.modal .humor-label,
+.humor-scale {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.modal .humor-label {
+  margin-top: 16px;
+  font-size: 12px;
+}
+.modal .humor-label output {
+  color: var(--teal);
+}
+#humorLevelInput {
+  width: 100%;
+  margin: 14px 0 8px;
+  padding: 0;
+  accent-color: var(--teal);
+}
+.humor-scale {
+  color: var(--muted);
+  font-size: 11px;
+}

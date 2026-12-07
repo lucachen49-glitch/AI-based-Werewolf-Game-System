@@ -624,7 +624,13 @@ function closeRulesIntro() {
 }
 
 function speechConfigSignature(profile) {
-  return JSON.stringify([connectionSignature(profile), profile.name, profile.personality]);
+  return JSON.stringify([
+    connectionSignature(profile),
+    profile.name,
+    profile.personality,
+    profile.personalityPreset,
+    profile.humorLevel,
+  ]);
 }
 
 function speechSequenceCurrent(sequence) {

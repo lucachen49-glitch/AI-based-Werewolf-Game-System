@@ -489,6 +489,14 @@ test('本地服务真正关闭重启后，新页面恢复配置并通过真实 H
     await vm.runInContext('restoreAgentProfiles()', client.context);
     assert.equal(vm.runInContext('profiles[0].profileSeat', client.context), 1);
     assert.equal(vm.runInContext('profiles[8].profileSeat', client.context), 9);
+    for (let seat = 0; seat < 12; seat++) {
+      for (const field of ['personality', 'personalityPreset', 'humorLevel']) {
+        assert.equal(
+          vm.runInContext(`profiles[${seat}].${field}`, client.context),
+          profiles[seat][field],
+        );
+      }
+    }
     vm.runInContext('size=12', client.context);
     await vm.runInContext('testAll()', client.context);
     for (const seat of [0, 8])
@@ -636,6 +644,14 @@ test('十二人 Agent 不接收人物秘密，剧情选择按人数保存并映�
   for (let i = 0; i < 12; i++) {
     await vm.runInContext(`decision(${i},'speech')`, context);
     const text = JSON.stringify(sent[i].messages);
+    assert.ok(sent[i].messages[0].content.includes('你的姓名：' + s.characters[i].name));
+    assert.ok(
+      sent[i].messages[0].content.includes(vm.runInContext(`profiles[${i}].personality`, context)),
+    );
+    assert.equal(
+      JSON.parse(sent[i].messages[1].content).context.storyUsage,
+      vm.runInContext('agentStoryUsage()', context),
+    );
     for (let k = 0; k < 12; k++) assert.ok(!text.includes(s.characters[k].secret));
   }
   vm.runInContext(
@@ -1271,3 +1287,175 @@ test(
     assert.ok(persisted.every((profile) => profile.historyContext === 'full'));
   },
 );
+
+test('十二位中英文默认姓名唯一，旧默认姓名与性格按席位迁移', () => {
+  const { context } = setup(new Map(), false);
+  const read = (code) => vm.runInContext(code, context);
+  assert.deepEqual(Array.from(read('profiles.map(p=>p.name)')), [
+    '唐小梨',
+    'Victor',
+    'Leo',
+    '苏晚晴',
+    'Iris',
+    '周小满',
+    '顾知行',
+    'Felix',
+    '江燃',
+    'Claire',
+    '陆不凡',
+    'Sunny',
+  ]);
+  assert.equal(read('new Set(profiles.map(p=>p.name)).size'), 12);
+  assert.equal(read('new Set(profiles.map(p=>p.personality)).size'), 12);
+  read(
+    'profiles=buildProfiles(LEGACY_NAMES.map((name,i)=>({name,personality:LEGACY_PERSONALITIES[i%6]})))',
+  );
+  assert.equal(
+    read(
+      'profiles.every((p,i)=>p.name===NAMES[i]&&p.personality===PERSONALITIES[i]&&p.personalityPreset===PERSONALITY_PRESETS[i].id&&p.humorLevel===DEFAULT_HUMOR_LEVELS[i])',
+    ),
+    true,
+  );
+  read('persist();reset(12);reset(6);reset(12)');
+  assert.equal(read('profiles[11].name'), 'Sunny');
+  assert.match(read('$("agentGrid").innerHTML'), /幽默程度 · 喜剧拉满/);
+});
+
+test('自定义人物配置保留，缺失及非法幽默档位按席位补全', () => {
+  const { context } = setup(new Map(), false);
+  const read = (code) => vm.runInContext(code, context);
+  read(
+    'profiles=buildProfiles([{name:"我的昵称",personality:"慢条斯理，喜欢用生活比喻说明判断。",humorLevel:0},{humorLevel:4},{humorLevel:"3"},{humorLevel:-1},{humorLevel:5},{humorLevel:1.5},{humorLevel:null}])',
+  );
+  assert.equal(read('profiles[0].name'), '我的昵称');
+  assert.equal(read('profiles[0].personality'), '慢条斯理，喜欢用生活比喻说明判断。');
+  assert.equal(read('profiles[0].personalityPreset'), 'custom');
+  assert.equal(read('profiles[0].humorLevel'), 0);
+  assert.equal(read('profiles[1].humorLevel'), 4);
+  assert.equal(
+    read('profiles.slice(2).every((p,i)=>p.humorLevel===DEFAULT_HUMOR_LEVELS[i+2])'),
+    true,
+  );
+});
+
+test('性格预设、自由编辑与五档幽默实时反馈，保存重开和刷新均恢复', () => {
+  const { context, saved } = setup(new Map(), false);
+  const read = (code) => vm.runInContext(code, context);
+  read(
+    'openAgent(0);$("personalityPresetInput").value="strategist";$("personalityPresetInput").listeners.change()',
+  );
+  assert.equal(read('$("personalityInput").value'), read('PERSONALITIES[1]'));
+  read(
+    '$("humorLevelInput").value="0";$("humorLevelInput").listeners.input();saveAgent();openAgent(0)',
+  );
+  assert.equal(read('$("personalityPresetInput").value'), 'strategist');
+  assert.equal(read('$("humorLevelValue").textContent'), '严肃认真');
+  for (let level = 0; level <= 4; level++) {
+    read('$("humorLevelInput").value="' + level + '";$("humorLevelInput").listeners.input()');
+    assert.equal(
+      read('$("humorLevelValue").textContent'),
+      read('HUMOR_LEVELS[' + level + '].label'),
+    );
+    assert.equal(
+      read('$("humorLevelInput").attributes["aria-valuetext"]'),
+      read('HUMOR_LEVELS[' + level + '].label'),
+    );
+    assert.equal(
+      read('$("humorLevelDescription").textContent'),
+      read('HUMOR_LEVELS[' + level + '].description'),
+    );
+  }
+  read(
+    '$("personalityInput").value="爱用美食打比方，耐心解释逻辑。";$("personalityInput").listeners.input();saveAgent()',
+  );
+  assert.equal(read('profiles[0].personalityPreset'), 'custom');
+  const restored = setup(saved, false).context;
+  assert.equal(
+    vm.runInContext('profiles[0].personality', restored),
+    '爱用美食打比方，耐心解释逻辑。',
+  );
+  assert.equal(vm.runInContext('profiles[0].humorLevel', restored), 4);
+  assert.equal(vm.runInContext('profiles[0].personalityPreset', restored), 'custom');
+});
+
+test('人物性格和幽默修改使在途及已就绪发言失效，显式重试携带新配置', async (t) => {
+  for (const field of ['personality', 'humorLevel']) {
+    for (const ready of [false, true]) {
+      await t.test(field + (ready ? '已就绪' : '在途'), async (t) => {
+        const h = speechPipeline(t, { actors: [0, 1], ignoreAbort: true });
+        const { read, chat, playbacks } = h;
+        const running = h.start();
+        await until(() => chat.length === 1);
+        chat[0].speech('先听下一位说明依据。');
+        await until(() => chat.length === 2 && playbacks.length === 1);
+        if (ready) {
+          chat[1].speech('旧配置发言');
+          await until(() => read('preparedSpeech.status') === 'ready');
+        }
+        const edit =
+          field === 'personality'
+            ? '$("personalityInput").value="喜欢用美食比喻解释逻辑。";$("personalityInput").listeners.input();'
+            : '$("humorLevelInput").value="4";';
+        read('togglePause();openAgent(1);' + edit + 'saveAgent()');
+        assert.equal(read('preparedSpeech.invalidated'), true);
+        if (!ready) {
+          assert.equal(chat[1].signal.aborted, true);
+          chat[1].speech('旧配置发言');
+          await until(() => read('preparedSpeech.status') === 'failed');
+        }
+        read('togglePause()');
+        playbacks[0].finish();
+        await until(() => read('!!apiWaiting'));
+        assert.equal(read('apiWaiting.code'), 'AGENT_CONFIG_CHANGED');
+        assert.equal(chat.length, 2);
+        read('retryAPI()');
+        await until(() => chat.length === 3);
+        assert.match(
+          chat[2].body.messages[0].content,
+          field === 'personality' ? /喜欢用美食比喻解释逻辑/ : /幽默程度：4\/4（喜剧拉满）/,
+        );
+        chat[2].speech('新配置发言');
+        await until(() => playbacks.length === 2);
+        playbacks[1].finish();
+        await running;
+        assert.equal(read('transcript.some(s=>s.text==="旧配置发言")'), false);
+      });
+    }
+  }
+});
+
+test('只修改幽默程度也取消当前行动请求，重试后采用新人物配置', async (t) => {
+  const { context } = setup();
+  const read = (code) => vm.runInContext(code, context);
+  let signal;
+  const requests = [];
+  t.after(() => read('reset()'));
+  context.fetch = async (url, options) => {
+    if (url === '/api/agent-events') return { ok: true };
+    requests.push(JSON.parse(options.body));
+    if (requests.length === 1) {
+      return new Promise((resolve, reject) => {
+        signal = options.signal;
+        signal.addEventListener(
+          'abort',
+          () => reject(Object.assign(Error('abort'), { name: 'AbortError' })),
+          { once: true },
+        );
+      });
+    }
+    return {
+      ok: true,
+      json: async () => ({ choices: [{ message: { content: '{"target":1}' } }] }),
+    };
+  };
+  read('busy=true');
+  const pending = read('decision(8,"vote")');
+  await until(() => !!signal);
+  read('togglePause();openAgent(8);$("humorLevelInput").value="4";saveAgent()');
+  assert.equal(signal.aborted, true);
+  await until(() => read('!!apiWaiting'));
+  assert.equal(requests.length, 1);
+  read('retryAPI()');
+  assert.equal((await pending).target, 0);
+  assert.match(requests[1].messages[0].content, /幽默程度：4\/4（喜剧拉满）/);
+});

@@ -980,3 +980,91 @@ test('狼队首轮选择、确认时看到的队友选择和确认结果完整�
   assert.deepEqual(memories[3].data, { target: 5 });
   assert.equal(read('game.context(4).privateHistory.length'), 0);
 });
+
+test('人物姓名、性格和幽默档位进入实际 API 发言请求及校验重试', async () => {
+  const { context } = setup(new Map(), false);
+  const read = (code) => vm.runInContext(code, context);
+  read(
+    'game.start();game.phase="discussion";profiles.forEach(p=>Object.assign(p,{control:"api",endpoint:"https://example.test/v1",model:"personality-test"}))',
+  );
+  const requests = [];
+  context.fetch = async (url, options) => {
+    if (url === '/api/agent-events') return { ok: true };
+    const body = JSON.parse(options.body);
+    requests.push(body);
+    return {
+      ok: true,
+      json: async () => ({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                speakerSeat: requests.length === 1 ? 6 : body.action.seat,
+                speech: '我先听大家说明依据。',
+              }),
+            },
+          },
+        ],
+      }),
+    };
+  };
+  const first = await read('requestAgentDecision(1,"speech",{},epoch)');
+  assert.equal(first.error, undefined);
+  assert.equal(requests.length, 2);
+  for (const request of requests) {
+    assert.match(request.messages[0].content, /你的姓名：Victor/);
+    assert.match(request.messages[0].content, /沉稳克制、逻辑严密、简洁犀利/);
+    assert.match(request.messages[0].content, /幽默程度共5档，编号为0—4/);
+    const levels = read('HUMOR_LEVELS');
+    for (const [index, level] of levels.entries()) {
+      assert.ok(
+        request.messages[0].content.includes(`${index}档（${level.label}）${level.description}`),
+      );
+    }
+    assert.match(request.messages[0].content, /你当前的幽默程度：1\/4（偶尔调侃）/);
+    assert.match(request.messages[0].content, /输出必须是一个合法的 JSON 对象/);
+  }
+  read('profiles[1].humorLevel=0');
+  await read('requestAgentDecision(1,"speech",{},epoch)');
+  assert.match(requests.at(-1).messages[0].content, /幽默程度：0\/4（严肃认真）/);
+  for (const stage of ['discussion', 'pk', 'lastWords']) {
+    read(
+      stage === 'lastWords'
+        ? 'game.phase="lastWords";game.lastWordsQueue=[2];game.pk=null'
+        : 'game.phase="discussion";game.pk=' + (stage === 'pk' ? '[1,2]' : 'null'),
+    );
+    const result = await read('requestAgentDecision(2,"speech",{},epoch)');
+    assert.equal(result.error, undefined);
+    const request = requests.at(-1);
+    assert.match(request.messages[0].content, /你的姓名：Leo/);
+    assert.match(request.messages[0].content, /表达夸张、擅长反问、情绪丰富/);
+    assert.match(request.messages[0].content, /幽默程度：4\/4（喜剧拉满）/);
+    assert.equal(JSON.parse(request.messages[1].content).context.speechTurn.stage, stage);
+  }
+});
+
+test('批量行动沿用席位性格与幽默，剧情姓名优先生效且使用统一说明', async (t) => {
+  const h = votingHarness(t);
+  const { read, groups, context } = h;
+  context.storyContext = async (id) => ({
+    self: { name: '剧情人物' + (id + 1), personality: '剧情性格' },
+  });
+  const running = h.start();
+  await until(() => groups.length === 1);
+  for (const request of groups[0].requests) {
+    const seat = request.action.seat;
+    const input = JSON.parse(request.messages[1].content).context;
+    assert.equal(input.storyUsage, read('agentStoryUsage()'));
+    assert.ok(request.messages[0].content.includes('你的姓名：剧情人物' + seat));
+    assert.ok(
+      request.messages[0].content.includes(read('profiles[' + (seat - 1) + '].personality')),
+    );
+    assert.ok(
+      request.messages[0].content.includes(
+        '幽默程度：' + read('profiles[' + (seat - 1) + '].humorLevel') + '/4',
+      ),
+    );
+    groups[0].result(seat, null);
+  }
+  await running;
+});

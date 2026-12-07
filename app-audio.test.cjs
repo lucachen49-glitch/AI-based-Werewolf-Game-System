@@ -1318,7 +1318,7 @@ test('竖屏普通及PK发言先亮相500毫秒，切回圆桌不中断或重复
     assert.equal(waits[0], 500);
     enter(true);
     await until(() => audios.length === 1);
-    assert.equal(vm.runInContext("$('portraitHeroName').textContent", context), '1 号 · 岚');
+    assert.equal(vm.runInContext("$('portraitHeroName').textContent", context), '1 号 · 唐小梨');
     assert.equal(vm.runInContext("$('portraitHeroState').textContent", context), '正在发言');
     audios[0].duration = 10;
     audios[0].currentTime = 3;
