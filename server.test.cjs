@@ -20,6 +20,7 @@ const { Readable } = require('node:stream');
 const { randomUUID } = require('node:crypto');
 const { createServer, normalizeEndpoint } = require('./server.cjs');
 const AgentRequest = require('./agent-request.js');
+const { requestAgent } = require('./agent-transport.cjs');
 
 async function listen(t, server) {
   server.listen(0, '127.0.0.1');
@@ -275,6 +276,23 @@ test('供应商错误分类且不回显包含密钥的原始报错', async (t) =
       assert.equal(data.error.code, expected);
       assert.equal(JSON.stringify(data).includes('test-secret-only'), false);
     });
+});
+
+test('供应商报告上游请求失败时显示明确提示', async (t) => {
+  const { post } = await fixture(t, {
+    handler(req, res) {
+      res.writeHead(400, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({ error: { type: 'upstream_error', message: 'Upstream request failed' } }),
+      );
+    },
+  });
+  const response = await post();
+  assert.equal(response.status, 400);
+  const data = await response.json();
+  assert.equal(data.error.code, 'PROVIDER_UPSTREAM_FAILED');
+  assert.match(data.error.message, /供应商报告上游请求失败/);
+  assert.match(data.error.message, /未提供具体原因/);
 });
 
 test('完整对局上下文超出供应商容量时明确分类并安全暂停', async (t) => {
@@ -1528,6 +1546,199 @@ test('对局请求达到独立超时后清理活跃状态并返回超时错误',
   assert.equal((await response.json()).error.code, 'UPSTREAM_TIMEOUT');
   const recovered = await f.post({ purpose: 'connection-test' });
   assert.equal(recovered.status, 200);
+});
+
+test(
+  '四类游戏行动默认持续等待响应头和响应体，完成与主动取消均释放活跃状态',
+  { timeout: 15000 },
+  async (t) => {
+    for (const task of ['speech', 'vote', 'night', 'hunter']) {
+      for (const phase of ['headers', 'body']) {
+        for (const cancel of [false, true]) {
+          await t.test(`${task} ${phase} ${cancel ? '取消' : '完成'}`, async (t) => {
+            let waiting;
+            const entries = [],
+              timeouts = [];
+            const f = await fixture(t, {
+              upstreamTimeoutMs: 10,
+              connectionFetchImpl: async () => new Response(JSON.stringify(agentResponse('OK'))),
+              agentLogger: (entry) => entries.push(entry),
+              gameFetchImpl(endpoint, init) {
+                timeouts.push(init.timeoutMs);
+                return requestAgent(endpoint, init);
+              },
+              handler(req, res, entry) {
+                if (entry.body.max_output_tokens !== 25000) {
+                  res.end(JSON.stringify(agentResponse('OK')));
+                  return;
+                }
+                waiting = res;
+                if (phase === 'body') {
+                  res.writeHead(200, { 'Content-Type': 'application/json' });
+                  res.flushHeaders();
+                }
+              },
+            });
+            const controller = new AbortController();
+            t.after(() => controller.abort());
+            const game = f.post(
+              {
+                purpose: 'game-action',
+                requestId: 'continuous-wait',
+                action: { task, seat: 1, round: 1 },
+              },
+              { signal: controller.signal },
+            );
+            await eventually(() => waiting);
+            await new Promise((resolve) => setTimeout(resolve, 40));
+            assert.deepEqual(timeouts, [0]);
+            assert.equal(
+              entries.some((entry) =>
+                ['failed', 'cancelled', 'response_received'].includes(entry.event),
+              ),
+              false,
+            );
+            assert.equal((await f.post({ purpose: 'connection-test' })).status, 409);
+            if (cancel) {
+              controller.abort();
+              await assert.rejects(game, { name: 'AbortError' });
+              await eventually(() => entries.some((entry) => entry.event === 'cancelled'));
+              assert.equal(
+                entries.at(-1).failurePhase,
+                phase === 'headers' ? 'awaiting_upstream_headers' : 'reading_upstream_body',
+              );
+            } else {
+              waiting.end(JSON.stringify(agentResponse('{"target":null}')));
+              assert.equal((await bounded(game)).status, 200);
+            }
+            assert.equal((await f.post({ purpose: 'connection-test' })).status, 200);
+            assert.equal(
+              f.seen.filter((entry) => entry.body.max_output_tokens === 25000).length,
+              1,
+            );
+          });
+        }
+      }
+    }
+  },
+);
+
+test('网络和配置解密故障的诊断字段持久化到总日志与对局日志并脱敏', async (t) => {
+  const fs = require('node:fs/promises'),
+    os = require('node:os'),
+    path = require('node:path');
+  const { createAgentLogger } = require('./agent-log.cjs');
+  const { createAgentConfigStore } = require('./agent-config.cjs');
+  const cases = [
+    { phase: 'awaiting_upstream_headers', networkErrorCode: 'ENOTFOUND' },
+    { phase: 'reading_upstream_body', networkErrorCode: 'ECONNRESET' },
+    ...['timeout', 'spawn_failed', 'process_exit'].map((reason) => ({
+      phase: 'reading_credentials',
+      reason,
+    })),
+  ];
+  for (const item of cases)
+    await t.test(item.reason || item.phase, async (t) => {
+      const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'nightfall-request-diagnostics-'));
+      t.after(() => fs.rm(directory, { recursive: true, force: true }));
+      const file = path.join(directory, 'requests.jsonl'),
+        logger = createAgentLogger({ file });
+      const configFile = path.join(directory, 'profiles.json');
+      await fs.writeFile(
+        configFile,
+        JSON.stringify({
+          version: 1,
+          protection: 'windows-dpapi-current-user',
+          encryptedProfiles: '0100000001',
+          savedAt: new Date().toISOString(),
+        }),
+      );
+      const f = await fixture(t, {
+        agentLogger: logger,
+        agentConfigStore: createAgentConfigStore(configFile, {
+          async protectSecretImpl() {
+            throw Object.assign(Error('private-process-details'), {
+              protectionFailureReason: item.reason,
+            });
+          },
+        }),
+        async gameFetchImpl() {
+          const error = Object.assign(Error('private-network-details'), {
+            code: item.networkErrorCode,
+          });
+          if (item.phase === 'awaiting_upstream_headers')
+            throw Error('private-wrapper', { cause: error });
+          return {
+            ok: true,
+            status: 200,
+            body: new ReadableStream({
+              start(controller) {
+                controller.error(error);
+              },
+            }),
+          };
+        },
+      });
+      const response = await f.post({
+        purpose: 'game-action',
+        requestId: 'diagnostic-request',
+        gameId: 'diagnostic-game',
+        endpoint: f.endpoint + '/custom?api_key=query-private-value',
+        model: 'provider/model:tag',
+        reasoningEffort: 'xhigh',
+        ...(item.reason ? { apiKey: '', profileSeat: 1 } : {}),
+        action: { task: 'vote', seat: 1, round: 1 },
+      });
+      assert.equal(response.status, item.reason ? 500 : 502);
+      const responseText = await response.text();
+      await logger.flush();
+      for (const logFile of [file, path.join(directory, 'agent-games', 'diagnostic-game.jsonl')]) {
+        const text = await fs.readFile(logFile, 'utf8'),
+          rows = text.trim().split('\n').map(JSON.parse);
+        assert.equal(rows.length, 2);
+        const failure = rows.at(-1);
+        assert.equal(failure.endpointHost, '127.0.0.1');
+        assert.equal(failure.model, 'provider/model:tag');
+        assert.equal(failure.reasoningEffort, 'xhigh');
+        assert.equal(failure.failurePhase, item.phase);
+        assert.equal(failure.networkErrorCode, item.networkErrorCode);
+        assert.equal(failure.configFailureReason, item.reason);
+        assert.ok(failure.credentialReadDurationMs >= 0);
+        assert.doesNotMatch(
+          text + responseText,
+          /query-private-value|private-process-details|private-network-details|private-wrapper|test-secret-only|encryptedProfiles|apiKey/,
+        );
+      }
+      assert.equal(f.seen.length, 0);
+    });
+});
+
+test('新增诊断字段拒绝完整接口地址、未知错误值和凭据内容', () => {
+  const { safeEntry } = require('./agent-log.cjs');
+  for (const endpointHost of [
+    'https://user:password@example.test/private?key=private-value',
+    'example.test/path',
+    'example.test:443',
+    'user:password@example.test',
+  ]) {
+    const entry = safeEntry({
+      endpointHost,
+      model: 'api_key=private-model-value',
+      reasoningEffort: 'private-effort',
+      failurePhase: 'private-phase',
+      networkErrorCode: 'PRIVATE_NETWORK_CODE',
+      configFailureReason: 'private-process-details',
+      credentialReadDurationMs: -1,
+    });
+    assert.deepEqual(Object.keys(entry).sort(), ['event', 'time']);
+  }
+  const redacted = safeEntry({
+    endpointHost: 'example.test',
+    model: 'sk-proj-1234567890abcdefghijklmnop',
+  });
+  assert.equal(redacted.endpointHost, 'example.test');
+  assert.doesNotMatch(JSON.stringify(redacted), /1234567890abcdefghijklmnop/);
+  assert.equal(safeEntry({ endpointHost: '[::1]' }).endpointHost, '[::1]');
 });
 
 async function batchPost(f, requests, options = {}) {

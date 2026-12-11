@@ -33,6 +33,174 @@ const profiles = () =>
     rememberKey: true,
     rememberVoiceKey: true,
   }));
+
+function deferred() {
+  let resolve, reject;
+  const promise = new Promise((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
+  return { promise, resolve, reject };
+}
+
+async function cachedConfigFixture(t, decrypt = async (value) => value) {
+  const file = path.join(await temporary(t), 'cached-profiles.json');
+  const counts = { decrypt: 0, encrypt: 0 };
+  // Synthetic ciphertext is confined to this fixture. Production uses Windows DPAPI.
+  const encode = (value) => '01000000' + Buffer.from(JSON.stringify(value)).toString('hex');
+  const protectSecretImpl = async (value, decoding) => {
+    if (decoding) {
+      counts.decrypt++;
+      return decrypt(Buffer.from(value.slice(8), 'hex').toString());
+    }
+    counts.encrypt++;
+    return encode(JSON.parse(value));
+  };
+  const replace = async (input = profiles(), savedAt = '2026-12-01T00:00:00.000Z') => {
+    await fs.writeFile(
+      file,
+      JSON.stringify({
+        version: 1,
+        protection: 'windows-dpapi-current-user',
+        encryptedProfiles: encode(input),
+        savedAt,
+      }),
+    );
+  };
+  await replace();
+  return {
+    file,
+    counts,
+    replace,
+    protectSecretImpl,
+    store: createAgentConfigStore(file, { protectSecretImpl }),
+  };
+}
+
+test('同路径的十二席并发读取共享一次解密且返回独立副本', async (t) => {
+  const gate = deferred(),
+    started = deferred();
+  const f = await cachedConfigFixture(t, async (value) => {
+    started.resolve();
+    await gate.promise;
+    return value;
+  });
+  const input = profiles();
+  input[0].key = 'fixture-key';
+  input[0].preferences = { nested: ['original'] };
+  await f.replace(input);
+  const secondStore = createAgentConfigStore(
+    path.join(path.dirname(f.file), '.', path.basename(f.file)),
+    {
+      protectSecretImpl: f.protectSecretImpl,
+    },
+  );
+  const pending = Array.from({ length: 12 }, (_, i) =>
+    (i % 2 ? secondStore : f.store).credential(i + 1),
+  );
+  await started.promise;
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(f.counts.decrypt, 1);
+  gate.resolve();
+  const credentials = await Promise.all(pending);
+  assert.equal(f.counts.decrypt, 1);
+  assert.equal(credentials[0].apiKey, 'fixture-key');
+  const loaded = await f.store.load();
+  loaded.profiles[0].key = 'modified';
+  loaded.profiles[0].preferences.nested[0] = 'modified';
+  const visible = await f.store.loadPublic();
+  visible.profiles[0].preferences.nested.push('modified');
+  assert.equal((await f.store.credential(1)).apiKey, 'fixture-key');
+  assert.deepEqual((await f.store.load()).profiles[0].preferences.nested, ['original']);
+  assert.equal(f.counts.decrypt, 1);
+});
+
+test('保存直接更新解密缓存，外部同时间戳替换和删除在下次读取生效', async (t) => {
+  const f = await cachedConfigFixture(t);
+  const input = profiles();
+  input[0].key = 'saved-key';
+  const saved = await f.store.save(input);
+  saved.profiles[0].name = 'mutated';
+  assert.equal((await f.store.credential(1)).apiKey, 'saved-key');
+  assert.equal((await f.store.load()).profiles[0].name, '席位1');
+  assert.equal(f.counts.decrypt, 1);
+  assert.equal(f.counts.encrypt, 1);
+  input[0].key = 'external-key';
+  await f.replace(input, saved.savedAt);
+  assert.equal((await f.store.credential(1)).apiKey, 'external-key');
+  assert.equal(f.counts.decrypt, 2);
+  await fs.rm(f.file);
+  assert.equal(await f.store.load(), null);
+  await f.replace(input, saved.savedAt);
+  assert.equal((await f.store.credential(1)).apiKey, 'external-key');
+  assert.equal(f.counts.decrypt, 3);
+});
+
+test('解密失败清除待处理任务，后续读取重试且只暴露受控原因', async (t) => {
+  let fail = true;
+  const f = await cachedConfigFixture(t, async (value) => {
+    if (fail)
+      throw Object.assign(Error('private-process-details'), { protectionFailureReason: 'timeout' });
+    return value;
+  });
+  await assert.rejects(f.store.load(), (error) => {
+    assert.equal(error.code, 'AGENT_CONFIG_READ_FAILED');
+    assert.equal(error.configFailureReason, 'timeout');
+    assert.doesNotMatch(error.message, /private-process-details/);
+    return true;
+  });
+  fail = false;
+  assert.equal((await f.store.load()).profiles.length, 12);
+  assert.equal(f.counts.decrypt, 2);
+  await f.store.load();
+  assert.equal(f.counts.decrypt, 2);
+});
+
+test('旧版本解密晚完成或失败时保留读取与保存产生的新版本缓存', async (t) => {
+  for (const fails of [false, true])
+    await t.test(fails ? '旧任务失败' : '旧任务完成', async (t) => {
+      const gate = deferred(),
+        started = deferred();
+      let first = true;
+      const f = await cachedConfigFixture(t, async (value) => {
+        if (first) {
+          first = false;
+          started.resolve();
+          await gate.promise;
+        }
+        return value;
+      });
+      const pending = f.store.load();
+      const completed = fails
+        ? assert.rejects(pending, { code: 'AGENT_CONFIG_READ_FAILED' })
+        : pending;
+      await started.promise;
+      const newer = profiles();
+      newer[0].key = 'new-version-key';
+      await f.replace(newer, '2026-12-02T00:00:00.000Z');
+      assert.equal((await f.store.credential(1)).apiKey, 'new-version-key');
+      newer[0].name = 'saved-new-version';
+      const saved = await f.store.save(newer);
+      if (fails) gate.reject(Error('old-decrypt-failed'));
+      else gate.resolve();
+      await completed;
+      const result = await f.store.load();
+      assert.equal(result.savedAt, saved.savedAt);
+      assert.equal(result.profiles[0].name, 'saved-new-version');
+      assert.equal(result.profiles[0].key, 'new-version-key');
+      assert.equal(f.counts.decrypt, 2);
+    });
+});
+
+test('损坏磁盘记录和解密内容有独立诊断，修复文件后可继续读取', async (t) => {
+  const f = await cachedConfigFixture(t);
+  await fs.writeFile(f.file, '{');
+  await assert.rejects(f.store.load(), { configFailureReason: 'invalid_record' });
+  await f.replace([{}]);
+  await assert.rejects(f.store.load(), { configFailureReason: 'invalid_profiles' });
+  await f.replace();
+  assert.equal((await f.store.load()).profiles.length, 12);
+});
 test(
   '加密配置只公开凭据标志与版本，省略和空值保留，显式取消记住清除',
   { skip: process.platform !== 'win32' },

@@ -2,6 +2,52 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const tasks = new Set(['speech', 'night', 'vote', 'hunter']);
+const networkErrorCodes = new Set([
+  'EACCES',
+  'EPERM',
+  'EAI_AGAIN',
+  'ENOTFOUND',
+  'ECONNRESET',
+  'ECONNREFUSED',
+  'ECONNABORTED',
+  'ETIMEDOUT',
+  'ESOCKETTIMEDOUT',
+  'ENETUNREACH',
+  'EHOSTUNREACH',
+  'EADDRNOTAVAIL',
+  'EPIPE',
+  'ABORT_ERR',
+  'ERR_STREAM_PREMATURE_CLOSE',
+  'ERR_AGENT_REDIRECT',
+  'ERR_UPSTREAM_REDIRECT',
+  'ERR_UPSTREAM_UPGRADE',
+  'UPSTREAM_PRIVATE_ADDRESS',
+  'CERT_HAS_EXPIRED',
+  'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'SELF_SIGNED_CERT_IN_CHAIN',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+  'ERR_TLS_CERT_ALTNAME_INVALID',
+  'ERR_SSL_WRONG_VERSION_NUMBER',
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_HEADERS_TIMEOUT',
+  'UND_ERR_BODY_TIMEOUT',
+  'UND_ERR_SOCKET',
+  'UND_ERR_ABORTED',
+]);
+const configFailureReasons = new Set([
+  'timeout',
+  'spawn_failed',
+  'process_exit',
+  'input_failed',
+  'output_limit',
+  'empty_output',
+  'windows_required',
+  'invalid_record',
+  'file_read_failed',
+  'invalid_profiles',
+  'unknown',
+]);
 const events = new Set([
   'game_completed',
   'started',
@@ -499,6 +545,36 @@ function safeEntry(entry) {
     result.httpStatus = entry.httpStatus;
   if (typeof entry.code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(entry.code))
     result.code = entry.code;
+  if (typeof entry.endpointHost === 'string' && entry.endpointHost.length <= 253) {
+    try {
+      const host = new URL('https://' + entry.endpointHost).hostname;
+      if (host === entry.endpointHost.toLowerCase() && scrubText(host) === host)
+        result.endpointHost = host;
+    } catch {
+      // Only a hostname is retained. URLs, credentials and paths are discarded.
+    }
+  }
+  if (typeof entry.model === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$/.test(entry.model))
+    result.model = scrubText(entry.model);
+  if (['medium', 'high', 'xhigh'].includes(entry.reasoningEffort))
+    result.reasoningEffort = entry.reasoningEffort;
+  if (networkErrorCodes.has(entry.networkErrorCode))
+    result.networkErrorCode = entry.networkErrorCode;
+  if (configFailureReasons.has(entry.configFailureReason))
+    result.configFailureReason = entry.configFailureReason;
+  if (Number.isFinite(entry.credentialReadDurationMs) && entry.credentialReadDurationMs >= 0)
+    result.credentialReadDurationMs = Math.round(entry.credentialReadDurationMs);
+  if (
+    [
+      'preparation',
+      'reading_credentials',
+      'awaiting_upstream_headers',
+      'reading_upstream_body',
+      'validating_response',
+      'validating_speech',
+    ].includes(entry.failurePhase)
+  )
+    result.failurePhase = entry.failurePhase;
   if (
     ['MISSING_JSON', 'INCOMPLETE_JSON', 'MULTIPLE_JSON_VALUES', 'INVALID_JSON'].includes(
       entry.jsonIssue,

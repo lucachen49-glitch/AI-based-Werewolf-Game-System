@@ -8,9 +8,9 @@
 npm start
 ```
 
-打开 http://127.0.0.1:4173 。使用 API Agent 必须从这个启动地址访问，并保持启动窗口运行；直接打开 `index.html` 仅支持本地模拟。
+`npm start` 和 Windows 双击 `start-game.cmd` 使用同一启动入口，启动后台游戏服务并打开 http://127.0.0.1:4173 。使用 API Agent 必须从这个启动地址访问；直接打开 `index.html` 仅支持本地模拟。
 
-Windows 可以双击 `start-game.cmd` 启动（需要已安装 Node.js）。游戏服务会在后台运行，关闭启动窗口不会停止服务；需要停止时双击 `stop-game.cmd`。服务异常退出后会自动重启，启动、退出和错误信息保存在 `logs/game-lifecycle.log`、`logs/game.stdout.log` 和 `logs/game.stderr.log`。
+Windows 可以双击 `start-game.cmd` 或运行 `npm start` 启动（需要已安装 Node.js）。游戏服务会在后台运行，关闭启动窗口或终端不会停止服务；需要停止时双击 `stop-game.cmd`。服务异常退出后会自动重启，启动、退出和错误信息保存在 `logs/game-lifecycle.log`、`logs/game.stdout.log` 和 `logs/game.stderr.log`。
 
 ## 一键自动对局
 

@@ -19,13 +19,25 @@ class ImageConfigError extends Error {
     this.code = code;
   }
 }
-function protectSecret(value, decrypt = false) {
+function protectionFailure(reason) {
+  const error = new ImageConfigError(
+    500,
+    'ENCRYPTION_FAILED',
+    'Windows 密钥保护暂不可用，请重试；原有配置没有改变。',
+  );
+  error.protectionFailureReason = reason;
+  return error;
+}
+function protectSecret(value, decrypt = false, { spawnImpl = spawn, timeoutMs = 15000 } = {}) {
   if (process.platform !== 'win32')
     return Promise.reject(
-      new ImageConfigError(
-        503,
-        'WINDOWS_REQUIRED',
-        '此密钥保存方式需要 Windows，请在这台 Windows 电脑上打开设置。',
+      Object.assign(
+        new ImageConfigError(
+          503,
+          'WINDOWS_REQUIRED',
+          '此密钥保存方式需要 Windows，请在这台 Windows 电脑上打开设置。',
+        ),
+        { protectionFailureReason: 'windows_required' },
       ),
     );
   // Only constant code is passed as an argument. Secret input travels over stdin.
@@ -42,48 +54,52 @@ function protectSecret(value, decrypt = false) {
       'v1.0',
       'powershell.exe',
     );
-    const child = spawn(
-      executable,
-      [
-        '-NoProfile',
-        '-NonInteractive',
-        '-EncodedCommand',
-        Buffer.from(script, 'utf16le').toString('base64'),
-      ],
-      { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] },
-    );
+    let child;
+    try {
+      child = spawnImpl(
+        executable,
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-EncodedCommand',
+          Buffer.from(script, 'utf16le').toString('base64'),
+        ],
+        { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] },
+      );
+    } catch {
+      reject(protectionFailure('spawn_failed'));
+      return;
+    }
     let output = '',
       settled = false;
-    const finish = (error) => {
+    const finish = (reason) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      if (error)
-        reject(
-          new ImageConfigError(
-            500,
-            'ENCRYPTION_FAILED',
-            'Windows 密钥保护暂不可用，请重试；原有配置没有改变。',
-          ),
-        );
+      if (reason) reject(protectionFailure(reason));
       else resolve(output);
     };
     const timer = setTimeout(() => {
+      finish('timeout');
       child.kill();
-      finish(true);
-    }, 15000);
+    }, timeoutMs);
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (data) => {
       output += data;
       if (output.length > Math.max(65536, Buffer.byteLength(value, 'utf8') * 2 + 8192)) {
+        finish('output_limit');
         child.kill();
-        finish(true);
       }
     });
     child.stderr.resume(); // Never forward diagnostics that could include secret input.
-    child.on('error', () => finish(true));
-    child.on('close', (code) => finish(code !== 0 || !output));
-    child.stdin.on('error', () => finish(true));
+    child.on('error', () => finish('spawn_failed'));
+    child.on('close', (code) =>
+      finish(code !== 0 ? 'process_exit' : !output ? 'empty_output' : null),
+    );
+    child.stdin.on('error', () => {
+      finish('input_failed');
+      child.kill();
+    });
     child.stdin.end(value, 'utf8');
   });
 }

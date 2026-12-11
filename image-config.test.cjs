@@ -6,7 +6,61 @@ const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
 const http = require('node:http');
-const { createImageConfigStore, MODEL, PROVIDER } = require('./image-config.cjs');
+const { createImageConfigStore, MODEL, PROVIDER, protectSecret } = require('./image-config.cjs');
+const { EventEmitter } = require('node:events');
+const { PassThrough } = require('node:stream');
+
+test(
+  'Windows 密钥保护错误保留受控原因并丢弃进程原始输出',
+  { skip: process.platform !== 'win32' },
+  async (t) => {
+    for (const reason of [
+      'timeout',
+      'spawn_failed',
+      'process_exit',
+      'input_failed',
+      'empty_output',
+      'output_limit',
+    ]) {
+      await t.test(reason, async () => {
+        const spawnImpl = () => {
+          const child = new EventEmitter();
+          child.stdin = new PassThrough();
+          child.stdout = new PassThrough();
+          child.stderr = new PassThrough();
+          child.kill = () => child.emit('close', null);
+          queueMicrotask(() => {
+            child.stderr.end('private-process-details');
+            if (reason === 'spawn_failed') child.emit('error', Error('private-process-details'));
+            if (reason === 'process_exit') child.emit('close', 1);
+            if (reason === 'input_failed')
+              child.stdin.emit('error', Error('private-process-details'));
+            if (reason === 'empty_output') child.emit('close', 0);
+            if (reason === 'output_limit') child.stdout.write('x'.repeat(65537));
+          });
+          return child;
+        };
+        await assert.rejects(
+          protectSecret('fixture-private-input', true, { spawnImpl, timeoutMs: 5 }),
+          (error) => {
+            assert.equal(error.code, 'ENCRYPTION_FAILED');
+            assert.equal(error.protectionFailureReason, reason);
+            assert.doesNotMatch(error.message, /private-process-details|fixture-private-input/);
+            return true;
+          },
+        );
+      });
+    }
+    await assert.rejects(
+      protectSecret('fixture-private-input', true, {
+        spawnImpl() {
+          throw Error('private-process-details');
+        },
+      }),
+      { code: 'ENCRYPTION_FAILED', protectionFailureReason: 'spawn_failed' },
+    );
+  },
+);
 const { createServer } = require('./server.cjs');
 async function fixture(t, store) {
   const server = createServer({ imageConfigStore: store, recoverVideoJobs: false });

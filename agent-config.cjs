@@ -66,6 +66,18 @@ function encryptionFailure() {
 }
 
 const saveQueues = new Map();
+const configCaches = new Map();
+
+function configReadFailure(reason) {
+  const error = new AgentConfigError(
+    500,
+    'AGENT_CONFIG_READ_FAILED',
+    '本机 Agent 配置无法读取，请重新保存一次配置。',
+  );
+  error.configFailureReason = reason;
+  return error;
+}
+
 function publicAgentConfig(record) {
   if (!record) return record;
   return {
@@ -79,46 +91,72 @@ function publicAgentConfig(record) {
     })),
   };
 }
-function createAgentConfigStore(file = configPath) {
+function createAgentConfigStore(file = configPath, { protectSecretImpl = protectSecret } = {}) {
+  file = path.resolve(file);
+  if (!configCaches.has(file)) configCaches.set(file, { entry: null });
+  const cache = configCaches.get(file);
   async function readRecord() {
     try {
       const record = JSON.parse(await fs.readFile(file, 'utf8'));
       if (
+        !record ||
         record.version !== 1 ||
         record.protection !== 'windows-dpapi-current-user' ||
         typeof record.encryptedProfiles !== 'string' ||
         !/^01000000[0-9a-f]+$/i.test(record.encryptedProfiles) ||
         typeof record.savedAt !== 'string'
       )
-        throw Error();
+        throw configReadFailure('invalid_record');
       return record;
     } catch (error) {
       if (error.code === 'ENOENT') return null;
-      throw new AgentConfigError(
-        500,
-        'AGENT_CONFIG_READ_FAILED',
-        '本机 Agent 配置无法读取，请重新保存一次配置。',
+      throw configReadFailure(
+        error instanceof SyntaxError || error.configFailureReason === 'invalid_record'
+          ? 'invalid_record'
+          : 'file_read_failed',
       );
     }
   }
   async function load() {
+    const observed = cache.entry;
     const record = await readRecord();
-    if (!record) return null;
-    let profiles;
-    try {
-      profiles = JSON.parse(await protectSecret(record.encryptedProfiles, true));
-    } catch {
-      throw new AgentConfigError(
-        500,
-        'AGENT_CONFIG_READ_FAILED',
-        '本机 Agent 配置无法读取，请重新保存一次配置。',
-      );
+    // A save or another reader may have installed a newer record while disk I/O ran.
+    if (observed !== cache.entry) return load();
+    if (!record) {
+      cache.entry = null;
+      return null;
     }
-    serializedProfiles(profiles);
-    return {
-      profiles: profiles.map((profile) => ({ ...profile, historyContext: 'full' })),
-      savedAt: record.savedAt,
-    };
+    if (
+      !observed ||
+      observed.record.savedAt !== record.savedAt ||
+      observed.record.encryptedProfiles !== record.encryptedProfiles
+    ) {
+      const entry = { record };
+      entry.promise = (async () => {
+        let plaintext;
+        try {
+          plaintext = await protectSecretImpl(record.encryptedProfiles, true);
+        } catch (error) {
+          throw configReadFailure(error.protectionFailureReason || 'unknown');
+        }
+        try {
+          const profiles = JSON.parse(plaintext);
+          serializedProfiles(profiles);
+          return {
+            profiles: profiles.map((profile) => ({ ...profile, historyContext: 'full' })),
+            savedAt: record.savedAt,
+          };
+        } catch {
+          throw configReadFailure('invalid_profiles');
+        }
+      })().catch((error) => {
+        if (cache.entry === entry) cache.entry = null;
+        throw error;
+      });
+      cache.entry = entry;
+    }
+    // Pending completions only update their own promise, never a newer cache entry.
+    return structuredClone(await cache.entry.promise);
   }
   return {
     async loadPublic() {
@@ -212,7 +250,7 @@ function createAgentConfigStore(file = configPath) {
         }
         let encryptedProfiles;
         try {
-          encryptedProfiles = await protectSecret(serialized);
+          encryptedProfiles = await protectSecretImpl(serialized);
         } catch {
           throw encryptionFailure();
         }
@@ -229,6 +267,10 @@ function createAgentConfigStore(file = configPath) {
           await fs.mkdir(path.dirname(file), { recursive: true });
           await fs.writeFile(temp, JSON.stringify(record), { flag: 'wx', mode: 0o600 });
           await fs.rename(temp, file);
+          cache.entry = {
+            record,
+            promise: Promise.resolve(structuredClone({ profiles, savedAt: record.savedAt })),
+          };
         } catch {
           throw new AgentConfigError(
             500,

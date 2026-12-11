@@ -292,6 +292,16 @@ function upstreamError(status, data, reasoningEffort) {
     return new ApiError(status, 'RATE_LIMITED', '请求过于频繁或额度受限，请稍后重试');
   if (status === 408 || status === 504)
     return new ApiError(status, 'UPSTREAM_TIMEOUT', '供应商响应超时，请稍后重试');
+  if (
+    status === 400 &&
+    data?.error?.type === 'upstream_error' &&
+    data?.error?.message === 'Upstream request failed'
+  )
+    return new ApiError(
+      status,
+      'PROVIDER_UPSTREAM_FAILED',
+      '供应商报告上游请求失败（HTTP 400），未提供具体原因。可联系供应商排查，或更换支持当前行动的模型后手动重试。',
+    );
   return new ApiError(
     status,
     'UPSTREAM_ERROR',
@@ -383,7 +393,8 @@ async function executeChat(body, options, controller, onRequest = () => {}) {
     responseData,
     gameRequestKey = null,
     speechContext = null,
-    timeoutPhase = 'preparation';
+    timeoutPhase = 'preparation',
+    failurePhase = 'preparation';
   const log = (event, code, details = {}) => {
     if (diagnostic)
       options.agentLogger({
@@ -398,12 +409,19 @@ async function executeChat(body, options, controller, onRequest = () => {}) {
   };
   try {
     if (gameAction) {
+      let endpointHost;
+      try {
+        endpointHost = new URL(body.endpoint).hostname;
+      } catch {}
       const metadata = safeEntry({
         requestId: body.requestId,
         gameId: body.gameId,
         task: body.action?.task,
         seat: body.action?.seat,
         round: body.action?.round,
+        endpointHost,
+        model: body.model,
+        reasoningEffort: body.reasoningEffort ?? AgentRequest.DEFAULT_REASONING_EFFORT,
       });
       diagnostic = {
         requestId: metadata.requestId || randomUUID(),
@@ -411,12 +429,22 @@ async function executeChat(body, options, controller, onRequest = () => {}) {
         task: metadata.task,
         seat: metadata.seat,
         round: metadata.round,
+        endpointHost: metadata.endpointHost,
+        model: metadata.model,
+        reasoningEffort: metadata.reasoningEffort,
       };
       onRequest(diagnostic.requestId);
       log('started');
     }
     validateChat(body);
-    body = await options.resolveCredential(body);
+    failurePhase = 'reading_credentials';
+    const credentialStartedAt = Date.now();
+    try {
+      body = await options.resolveCredential(body);
+    } finally {
+      if (diagnostic) diagnostic.credentialReadDurationMs = Date.now() - credentialStartedAt;
+    }
+    failurePhase = 'preparation';
     if (gameAction && [1, SpeechFacts.VERSION].includes(body.action?.speechProtocolVersion)) {
       const userMessage = body.messages.findLast((message) => message.role === 'user');
       try {
@@ -484,6 +512,7 @@ async function executeChat(body, options, controller, onRequest = () => {}) {
       });
     }
     timeoutPhase = 'awaiting_upstream_headers';
+    failurePhase = 'awaiting_upstream_headers';
     const upstream = await (gameAction ? options.gameFetchImpl : options.connectionFetchImpl)(
       endpoint,
       {
@@ -503,8 +532,10 @@ async function executeChat(body, options, controller, onRequest = () => {}) {
     );
     httpStatus = upstream.status;
     timeoutPhase = 'reading_upstream_body';
+    failurePhase = 'reading_upstream_body';
     const data = await readUpstream(upstream, controller);
     responseData = data;
+    failurePhase = 'validating_response';
     if (!upstream.ok) throw upstreamError(upstream.status, data, body.reasoningEffort);
     if (diagnostic && ['speech', 'vote', 'night', 'hunter'].includes(body.action?.task))
       diagnostic.assistantResponse = assistantOutputText(data);
@@ -537,6 +568,7 @@ async function executeChat(body, options, controller, onRequest = () => {}) {
       assistantResponse: diagnostic?.assistantResponse ?? result.choices[0].message.content,
     });
     if (gameAction && body.action?.task === 'speech' && speechContext) {
+      failurePhase = 'validating_speech';
       let action;
       try {
         action = AgentRequest.parseActionJSON(result.choices[0].message.content);
@@ -581,8 +613,15 @@ async function executeChat(body, options, controller, onRequest = () => {}) {
       !diagnostic.assistantResponse
     )
       diagnostic.assistantResponse = assistantOutputText(responseData);
+    const failureDiagnostic = safeEntry({
+      networkErrorCode: error?.cause?.code || error?.code,
+      configFailureReason: error?.configFailureReason,
+    });
     log(controller.signal.aborted && !timedOut ? 'cancelled' : 'failed', failure.code, {
       errorMessage: failure.message,
+      failurePhase,
+      networkErrorCode: failureDiagnostic.networkErrorCode,
+      configFailureReason: failureDiagnostic.configFailureReason,
       ...(failure.code === 'UPSTREAM_TIMEOUT'
         ? { timeoutPhase: timedOut ? timeoutPhase : 'unknown', timeoutLimitMs: requestTimeoutMs }
         : {}),
@@ -1013,7 +1052,7 @@ function createServer({
   agentLogger = createAgentLogger(),
   agentGameLogDirectory = path.join(base, 'logs', 'agent-games'),
   upstreamTimeoutMs = Limits.AGENT_UPSTREAM_TIMEOUT_MS,
-  gameRequestTimeoutMs = Limits.AGENT_UPSTREAM_TIMEOUT_MS,
+  gameRequestTimeoutMs = 0,
   maxRequestBytes = 1024 * 1024,
   speechTimeoutMs = Limits.SPEECH_UPSTREAM_TIMEOUT_MS,
   synthesizeImpl,

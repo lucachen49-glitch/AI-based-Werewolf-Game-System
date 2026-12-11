@@ -4,7 +4,7 @@
   "private": true,
   "description": "夜幕之下 — 6/12 人 AI 狼人杀",
   "scripts": {
-    "start": "node server.cjs",
+    "start": "start-game.cmd",
     "test": "node scripts/run-tests.cjs",
     "test:media": "node --test video-media.test.cjs",
     "lint": "eslint .",
