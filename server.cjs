@@ -326,7 +326,7 @@ function upstreamNetworkError(error) {
   );
 }
 
-async function readUpstream(response, controller) {
+async function readUpstream(response, controller, { stream = false } = {}) {
   if (!response.body) return null;
   const chunks = [];
   let bytes = 0;
@@ -342,9 +342,27 @@ async function readUpstream(response, controller) {
       }
       chunks.push(Buffer.from(value));
     }
+    const text = Buffer.concat(chunks).toString('utf8');
     try {
-      return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      return JSON.parse(text);
     } catch {
+      if (!stream) return null;
+      for (const block of text.split(/\r?\n\r?\n/)) {
+        const payload = block
+          .split(/\r?\n/)
+          .filter((line) => line.startsWith('data:'))
+          .map((line) => line.slice(5).trimStart())
+          .join('\n');
+        let event;
+        try {
+          event = JSON.parse(payload);
+        } catch {
+          continue;
+        }
+        if (['response.completed', 'response.failed', 'response.incomplete'].includes(event.type))
+          return event.response;
+        if (event.type === 'error') return { error: event.error || event };
+      }
       return null;
     }
   } finally {
@@ -513,9 +531,8 @@ async function executeChat(body, options, controller, onRequest = () => {}) {
     }
     timeoutPhase = 'awaiting_upstream_headers';
     failurePhase = 'awaiting_upstream_headers';
-    const upstream = await (gameAction ? options.gameFetchImpl : options.connectionFetchImpl)(
-      endpoint,
-      {
+    const sendRequest = () =>
+      (gameAction ? options.gameFetchImpl : options.connectionFetchImpl)(endpoint, {
         method: 'POST',
         redirect: 'error',
         signal: controller.signal,
@@ -528,12 +545,25 @@ async function executeChat(body, options, controller, onRequest = () => {}) {
           ...(body.apiKey ? { Authorization: 'Bearer ' + body.apiKey.trim() } : {}),
         },
         body: JSON.stringify(requestBody),
-      },
-    );
+      });
+    let upstream = await sendRequest();
     httpStatus = upstream.status;
     timeoutPhase = 'reading_upstream_body';
     failurePhase = 'reading_upstream_body';
-    const data = await readUpstream(upstream, controller);
+    let data = await readUpstream(upstream, controller);
+    if (
+      gameAction &&
+      upstream.status === 400 &&
+      upstreamError(upstream.status, data, body.reasoningEffort).code === 'PROVIDER_UPSTREAM_FAILED'
+    ) {
+      log('retrying', 'PROVIDER_STREAM_RETRY');
+      requestBody.stream = true;
+      failurePhase = timeoutPhase = 'awaiting_upstream_headers';
+      upstream = await sendRequest();
+      httpStatus = upstream.status;
+      failurePhase = timeoutPhase = 'reading_upstream_body';
+      data = await readUpstream(upstream, controller, { stream: true });
+    }
     responseData = data;
     failurePhase = 'validating_response';
     if (!upstream.ok) throw upstreamError(upstream.status, data, body.reasoningEffort);

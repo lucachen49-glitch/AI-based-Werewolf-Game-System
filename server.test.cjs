@@ -295,6 +295,68 @@ test('供应商报告上游请求失败时显示明确提示', async (t) => {
   assert.match(data.error.message, /未提供具体原因/);
 });
 
+test('游戏上游通用 400 使用相同配置流式重试并只接收完整结果', async (t) => {
+  for (const mode of ['completed', 'incomplete', 'failed', 'partial', 'json', 'rejected']) {
+    await t.test(mode, async (t) => {
+      const entries = [];
+      const f = await fixture(t, {
+        agentLogger: (entry) => entries.push(entry),
+        handler(req, res, { body }) {
+          if (!body.stream || mode === 'rejected') {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(
+              JSON.stringify({
+                error: { type: 'upstream_error', message: 'Upstream request failed' },
+              }),
+            );
+            return;
+          }
+          const response = agentResponse('{"target":7}');
+          if (mode === 'json') {
+            res.end(JSON.stringify(response));
+            return;
+          }
+          res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+          res.write(
+            'event: response.output_text.delta\r\ndata: {"type":"response.output_text.delta","delta":"ignored"}\r\n\r\n',
+          );
+          if (mode === 'partial') return res.end();
+          response.status = mode;
+          if (mode === 'incomplete') response.incomplete_details = { reason: 'max_output_tokens' };
+          if (mode === 'failed') response.error = { code: 'server_error' };
+          const event = JSON.stringify({ type: 'response.' + mode, response });
+          res.write('event: response.' + mode + '\r\ndata: ' + event.slice(0, 40));
+          res.end(event.slice(40) + '\r\n\r\ndata: [DONE]\r\n\r\n');
+        },
+      });
+      const response = await f.post({
+        purpose: 'game-action',
+        requestId: 'stream-retry',
+        reasoningEffort: 'medium',
+        action: { task: 'night', seat: 8, round: 1, role: '狼人', allowedTargets: [7, 8] },
+      });
+      const result = await response.json();
+      assert.equal(f.seen.length, 2);
+      assert.deepEqual(f.seen[1].body, { ...f.seen[0].body, stream: true });
+      assert.equal(f.seen[1].headers.authorization, f.seen[0].headers.authorization);
+      assert.equal(entries.filter((entry) => entry.event === 'retrying').length, 1);
+      const codes = {
+        incomplete: 'AGENT_OUTPUT_TRUNCATED',
+        failed: 'AGENT_RESPONSE_FAILED',
+        partial: 'INVALID_AGENT_RESPONSE',
+        rejected: 'PROVIDER_UPSTREAM_FAILED',
+      };
+      if (['completed', 'json'].includes(mode)) {
+        assert.equal(response.status, 200);
+        assert.equal(result.choices[0].message.content, '{"target":7}');
+      } else {
+        assert.equal(response.status, mode === 'rejected' ? 400 : 502);
+        assert.equal(result.error.code, codes[mode]);
+      }
+    });
+  }
+});
+
 test('完整对局上下文超出供应商容量时明确分类并安全暂停', async (t) => {
   const cases = [
     [

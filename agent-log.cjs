@@ -51,6 +51,7 @@ const configFailureReasons = new Set([
 const events = new Set([
   'game_completed',
   'started',
+  'retrying',
   'response_received',
   'failed',
   'cancelled',
