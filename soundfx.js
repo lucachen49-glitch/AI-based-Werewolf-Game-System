@@ -35,6 +35,34 @@
     'no-winner': 'no-winner',
   };
   const names = [...new Set([...bellNames, ...Object.keys(shortCues)])];
+  const zodiacSources = Object.fromEntries(
+    'orbit eclipse comet land land-alt turn seal night dawn guard seer save poison wolf vote ballot ballot-alt pk exile good-win wolf-win'
+      .split(' ')
+      .map((name) => [name, 'assets/sfx/zodiac-' + name + '-v1.wav']),
+  );
+  // Follow the public event on screen. The engine can already be in the next phase.
+  function zodiacScore(event, winner) {
+    switch (event) {
+      case 'opening':
+        return ['snow', 0.8];
+      case 'night':
+        return ['night', 1];
+      case 'dawn':
+      case 'discussion':
+        return ['candle', 0.88];
+      case 'voting':
+      case 'pk':
+        return ['vote', 1];
+      case 'last-words':
+        return ['candle', 0.45];
+      case 'winner':
+        return [winner === '狼人' ? 'night' : 'dawn', 0.78];
+      case 'no-winner':
+        return ['snow', 0.52];
+      default:
+        return null;
+    }
+  }
   const source = (name) =>
     'assets/sfx/' +
     (Object.hasOwn(shortCues, name) ? shortCues[name] + '-short-v1' : name + '-bell-v1') +
@@ -69,6 +97,7 @@
   }
   function create({
     AudioImpl = globalThis.Audio,
+    zodiac = false,
     isSpeaking = () => false,
     save = () => {},
   } = {}) {
@@ -81,6 +110,12 @@
       preloaded = new Map(),
       attempts = new WeakMap(),
       seen = new Set();
+    const url = (name) =>
+      zodiac && Object.hasOwn(zodiacSources, name)
+        ? zodiacSources[name]
+        : names.includes(name)
+          ? source(name)
+          : null;
     const sync = () => {
       if (!active.size) return;
       const gain = volume * (isSpeaking() ? 0.28 : 1);
@@ -129,30 +164,26 @@
       preload(cues) {
         if (!enabled || !AudioImpl) return;
         for (const name of cues) {
-          if (!names.includes(name) || preloaded.has(name)) continue;
+          if (!url(name) || preloaded.has(name)) continue;
           try {
             const audio = new AudioImpl();
             audio.preload = 'auto';
-            audio.src = source(name);
+            audio.onerror = () => {
+              if (preloaded.get(name) === audio) preloaded.delete(name);
+            };
+            audio.src = url(name);
             preloaded.set(name, audio);
           } catch {}
         }
       },
       play(name, id) {
-        if (
-          !enabled ||
-          !unlocked ||
-          paused ||
-          !AudioImpl ||
-          !names.includes(name) ||
-          (id && seen.has(id))
-        )
+        if (!enabled || !unlocked || paused || !AudioImpl || !url(name) || (id && seen.has(id)))
           return false;
         if (id) seen.add(id);
         let a;
         try {
           a = preloaded.get(name);
-          if (!a || active.has(a)) a = new AudioImpl(source(name));
+          if (!a || active.has(a)) a = new AudioImpl(url(name));
           else a.currentTime = 0;
           active.set(a, name);
           a.onended = () => finish(a);
@@ -212,6 +243,7 @@
   } = {}) {
     let enabled = true,
       volume = 0.15,
+      sceneGain = 1,
       unlocked = false,
       wanted = false,
       paused = false,
@@ -238,7 +270,7 @@
           if (!r.gain) release(r);
         }
       }
-      const target = volume * (isSpeaking() ? 0.22 : 1);
+      const target = volume * sceneGain * (isSpeaking() ? 0.22 : 1);
       for (const r of [current, ...retiring])
         if (r) {
           const goal = target * r.gain;
@@ -273,13 +305,16 @@
       } else clearTimer();
     };
     const play = (r) => {
+      const attempt = (r.attempt = {});
       try {
         r.audio
           .play()
           ?.then(() => {
-            if (current === r) r.ready = true;
+            if (current === r && r.attempt === attempt) r.ready = true;
           })
-          .catch(() => fail(r));
+          .catch(() => {
+            if (r.attempt === attempt) fail(r);
+          });
       } catch {
         fail(r);
       }
@@ -324,7 +359,8 @@
         wanted = true;
         resume();
       },
-      setTrack(value) {
+      setTrack(value, gain = 1) {
+        sceneGain = gain;
         const next = Object.hasOwn(musicTracks, value) ? value : 'manor';
         if (next === track) return;
         track = next;
@@ -340,7 +376,10 @@
           clearTimer();
           for (const r of [current, ...retiring])
             try {
-              r?.audio.pause();
+              if (r) {
+                r.attempt = null;
+                r.audio.pause();
+              }
             } catch {}
         } else resume();
       },
@@ -368,5 +407,15 @@
       sync,
     };
   }
-  return { names, source, legacySources, create, createMusic, musicTracks, storyMusic };
+  return {
+    names,
+    source,
+    legacySources,
+    zodiacSources,
+    zodiacScore,
+    create,
+    createMusic,
+    musicTracks,
+    storyMusic,
+  };
 });

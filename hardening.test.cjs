@@ -635,6 +635,16 @@ test('本地清理默认预览，按保留期清理并跳过链接和故事资�
   await fs.writeFile(path.join(outside, 'keep.txt'), 'keep');
   const old = new Date(Date.now() - 20 * 86400000);
   await fs.utimes(stale, old, old);
+  const preserved = [
+    'recordings/show.mp4',
+    'recordings/run/transcript.json',
+    'imagegen/zodiac-show/aries/source.png',
+  ].map((file) => path.join(root, 'output', file));
+  for (const file of preserved) {
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, 'keep');
+    await fs.utimes(file, old, old);
+  }
   await fs.symlink(
     outside,
     path.join(root, 'output', 'linked'),
@@ -652,6 +662,7 @@ test('本地清理默认预览，按保留期清理并跳过链接和故事资�
   assert.equal(await fs.readFile(recent, 'utf8'), 'new');
   assert.equal(await fs.readFile(story, 'utf8'), 'valuable');
   assert.equal(await fs.readFile(path.join(outside, 'keep.txt'), 'utf8'), 'keep');
+  for (const file of preserved) assert.equal(await fs.readFile(file, 'utf8'), 'keep');
   await assert.rejects(cleanupLocal({ ...options, days: -1 }));
 });
 

@@ -8,7 +8,7 @@ const { connectionOptions } = require('./upstream-guard.cjs');
 // A dedicated socket avoids the response deadlines in the shared fetch client.
 function requestAgent(
   endpoint,
-  { method = 'POST', headers = {}, body = '', signal, timeoutMs = 0, allowLoopback, lookup },
+  { method = 'POST', headers = {}, body = '', signal, timeoutMs = 0, allowLoopback, lookup, allowAgentFakeIp },
 ) {
   return new Promise((resolve, reject) => {
     const url = new URL(endpoint);
@@ -16,7 +16,7 @@ function requestAgent(
     const request = transport.request(
       url,
       {
-        ...connectionOptions(url, { allowLoopback, lookup }),
+        ...connectionOptions(url, { allowLoopback, lookup, allowAgentFakeIp }),
         method,
         headers: { ...headers, 'Content-Length': Buffer.byteLength(body) },
         agent: false,

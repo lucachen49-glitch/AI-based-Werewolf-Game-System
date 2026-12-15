@@ -2,6 +2,73 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { create, names } = require('./soundfx.js');
+test('星座配乐只跟随公开事件，遗言减弱伴奏，结局分阵营', async () => {
+  const { zodiacScore } = require('./soundfx.js');
+  const f = musicFixture();
+  f.music.unlock();
+  for (const [kind, track] of [
+    ['opening', 'snow'],
+    ['night', 'night'],
+    ['dawn', 'candle'],
+    ['discussion', 'candle'],
+    ['voting', 'vote'],
+    ['pk', 'vote'],
+    ['last-words', 'candle'],
+  ]) {
+    f.music.setTrack(...zodiacScore(kind));
+    f.music.start();
+    await new Promise(setImmediate);
+    for (let i = 0; i < 60; i++) f.tick();
+    assert.equal(f.music.currentTrack(), track);
+  }
+  assert.ok(Math.abs(f.audios.at(-1).volume - 0.15 * 0.45) < 0.003);
+  assert.equal(zodiacScore('winner', '狼人')[0], 'night');
+  assert.equal(zodiacScore('winner', '好人')[0], 'dawn');
+  for (const action of ['wolf', 'guard', 'seer', 'save', 'poison', 'hunter'])
+    assert.equal(zodiacScore(action), null);
+  f.music.stop();
+});
+test('星座短音效均为独立本地 PCM 音频，去重、失败恢复与重置可用', () => {
+  const { zodiacSources } = require('./soundfx.js');
+  const { allowed } = require('./static-manifest.cjs');
+  const loaded = [];
+  class Audio {
+    constructor(src) {
+      this.src = src;
+      loaded.push(this);
+    }
+    play() {
+      this.paused = false;
+    }
+    pause() {
+      this.paused = true;
+    }
+  }
+  const bank = create({ zodiac: true, AudioImpl: Audio });
+  try {
+    bank.unlock();
+    bank.preload(Object.keys(zodiacSources));
+    for (const [name, file] of Object.entries(zodiacSources)) {
+      assert.ok(allowed.has(file));
+      const data = fs.readFileSync(file);
+      assert.equal(data.readUInt32LE(24), 44100);
+      assert.equal(data.readUInt16LE(34), 16);
+      assert.equal(data.readInt16LE(data.length - 2), 0);
+      assert.ok(bank.play(name, name));
+      assert.equal(bank.play(name, name), false);
+      assert.equal(loaded.find((a) => a.src === file).paused, false);
+    }
+    loaded[0].onerror();
+    assert.ok(bank.play('orbit', 'again'));
+    assert.equal(loaded.at(-1).src, zodiacSources.orbit);
+    bank.pause(true);
+    assert.ok(loaded.at(-1).paused);
+    bank.reset();
+    assert.ok(bank.play('orbit', 'again'));
+  } finally {
+    bank.stop();
+  }
+});
 function musicFixture() {
   const audios = [],
     saved = [];

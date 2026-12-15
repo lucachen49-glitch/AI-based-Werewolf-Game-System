@@ -9,6 +9,20 @@
     typeof globalThis !== 'undefined' && globalThis.NightfallLimits
       ? globalThis.NightfallLimits
       : null;
+  function commentaryPages(text) {
+    if (Array.from(text).length <= 40) return [text];
+    const pages = [];
+    let page = '';
+    for (const part of speechSegments(text)) {
+      if (Array.from(page + part.text).length > 40) {
+        pages.push(page);
+        page = '';
+      }
+      page += part.text;
+    }
+    if (page) pages.push(page);
+    return pages;
+  }
   function readingTime(text) {
     const chars = limits?.unicodeLength
       ? limits.unicodeLength(text)
@@ -208,7 +222,7 @@
       godText: text,
     };
   }
-  function commentary(log, night) {
+  function commentary(log, night, compact = false) {
     let text = log.text,
       detail = '',
       kind = 'phase';
@@ -246,6 +260,7 @@
       detail = ' 本局结束，所有玩家身份现已揭晓。';
     }
     if (/^票型/.test(text)) return null;
+    if (compact) detail = '';
     return {
       kind,
       round: log.round,
@@ -269,6 +284,7 @@
         : event.publicText;
   }
   return {
+    commentaryPages,
     readingTime,
     speechSegments,
     captionFrame,

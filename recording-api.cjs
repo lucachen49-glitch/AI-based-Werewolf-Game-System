@@ -8,6 +8,65 @@ const { randomUUID } = require('node:crypto');
 const { run } = require('./video-media.cjs');
 const { assertSameOrigin } = require('./request-guard.cjs');
 
+const zodiac = require('./zodiac.js');
+const privateNightEvents = new Set([
+  'night-cue',
+  'guard',
+  'wolf',
+  'seer',
+  'save',
+  'poison',
+  'witch-idle',
+]);
+function transcriptData(job, entries) {
+  return {
+    version: 1,
+    recordingId: job.id,
+    ...(job.edition === 'zodiac' ? { perspective: job.perspective, cast: job.cast } : {}),
+    entries,
+  };
+}
+function eventFields(entry, job) {
+  if (job.edition !== 'zodiac') return {};
+  const validSeat = (x) => Number.isInteger(x) && x >= 0 && x < 12;
+  const stage = ['initial', 'pk', 'lastWords'].includes(entry.stage) ? entry.stage : undefined;
+  if (entry.kind === 'dialogue') return { stage };
+  const { eventKind, voter, target } = entry;
+  if (privateNightEvents.has(eventKind)) return { eventKind };
+  if (
+    eventKind === 'vote-reveal' &&
+    validSeat(voter) &&
+    (target === null || validSeat(target)) &&
+    ['initial', 'pk'].includes(stage)
+  )
+    return { eventKind, voter, target, stage };
+  if (
+    ['winner', 'no-winner'].includes(eventKind) &&
+    entry.phase === 'ended' &&
+    Array.isArray(entry.revealedRoles) &&
+    entry.revealedRoles.length === 12 &&
+    entry.revealedRoles.every((role) =>
+      ['狼人', '预言家', '猎人', '女巫', '守卫', '平民'].includes(role),
+    )
+  )
+    return { eventKind, revealedRoles: entry.revealedRoles };
+  return [
+    'pk',
+    'vote-summary',
+    'exile',
+    'no-exile',
+    'no-winner',
+    'winner',
+    'dawn',
+    'night',
+    'voting',
+    'hunter-result',
+    'start',
+    'discussion',
+  ].includes(eventKind)
+    ? { eventKind, stage }
+    : {};
+}
 const rootDir = path.join(__dirname, 'output', 'recordings');
 const idPattern = /^[a-f0-9-]{36}$/;
 const chunkLimit = 24 * 1024 * 1024;
@@ -82,6 +141,106 @@ function createRecordingAPI({
   const raw = (job) => path.join(dir(job), job.filename + '.webm');
   const output = (job) => path.join(root, job.filename + '.mp4');
   const transcriptFile = (job) => path.join(dir(job), 'transcript.json');
+  // Old ten-seat recordings are readable archives, never a new game mode.
+  function ownsName(job, id) {
+    return (
+      job.id === id &&
+      idPattern.test(id) &&
+      [6, 10, 12].includes(job.roomSize) &&
+      /^nightfall-\d{4}-\d{2}-\d{2}T[\d-]+-(6|10|12)-[a-f0-9-]{36}$/.test(job.filename) &&
+      job.filename.endsWith('-' + job.roomSize + '-' + id)
+    );
+  }
+  const unsafe = () => new RecordingError(409, '文件归属不明确或存在目录链接，未执行清理。');
+  async function regularDirectory(folder) {
+    const stat = await fs.lstat(folder);
+    if (!stat.isDirectory() || stat.isSymbolicLink()) throw unsafe();
+  }
+  async function inspectFiles(job) {
+    if (!ownsName(job, job.id)) throw unsafe();
+    await regularDirectory(root);
+    await regularDirectory(dir(job));
+    const names = await fs.readdir(dir(job));
+    const files = [output(job), output(job) + '.part.mp4'];
+    const owned = new Set([
+      'recording.json',
+      'recording.json.tmp',
+      'transcript.json',
+      'transcript.json.tmp',
+      job.filename + '.webm',
+      job.filename + '.webm.part',
+    ]);
+    for (const name of names) {
+      if (!owned.has(name) && !/^\d{9}\.chunk(?:\.part)?$/.test(name)) throw unsafe();
+      if (name !== 'recording.json') files.push(path.join(dir(job), name));
+    }
+    // Keep the manifest until the end so a locked file can be retried after restart.
+    files.push(path.join(dir(job), 'recording.json'));
+    let bytes = 0,
+      hasVideo = false;
+    for (const file of files) {
+      const stat = await fs.lstat(file).catch((e) => {
+        if (e.code !== 'ENOENT') throw e;
+        return null;
+      });
+      if (!stat) continue;
+      if (!stat.isFile() || stat.isSymbolicLink()) throw unsafe();
+      bytes += stat.size;
+      if (file === output(job) && stat.size > 0) hasVideo = true;
+    }
+    return { files, bytes, hasVideo };
+  }
+  function inUse(job) {
+    return (
+      processing.has(job.id) ||
+      job.status === 'recording' ||
+      job.status === 'saving' ||
+      job.deleting
+    );
+  }
+  async function libraryEntry(job) {
+    const entry = publicJob(job);
+    try {
+      const { bytes, hasVideo } = await inspectFiles(job);
+      if (job.status === 'ready' && !hasVideo) {
+        entry.status = 'missing';
+        entry.url = null;
+      }
+      return { ...entry, bytes, canDelete: !inUse(job) };
+    } catch {
+      return {
+        ...entry,
+        bytes: null,
+        canDelete: false,
+        reason: '无法安全核对文件，请检查录像目录。',
+      };
+    }
+  }
+  async function removeRecording(job) {
+    if (inUse(job)) throw new RecordingError(409, '录制或合成尚未结束，请稍后再试。');
+    job.deleting = true;
+    try {
+      const { files, bytes } = await inspectFiles(job);
+      const manifest = JSON.parse(await fs.readFile(files.at(-1), 'utf8'));
+      if (!ownsName(manifest, job.id) || manifest.filename !== job.filename) throw unsafe();
+      for (const file of files) await fs.rm(file, { force: true });
+      try {
+        await fs.rmdir(dir(job));
+      } catch (error) {
+        // Keep a failed final directory removal recoverable after a service restart.
+        await regularDirectory(dir(job));
+        await fs.writeFile(files.at(-1), JSON.stringify(manifest), { flag: 'wx' });
+        throw error;
+      }
+      jobs.delete(job.id);
+      return { id: job.id, deleted: true, bytes };
+    } catch (error) {
+      if (error instanceof RecordingError) throw error;
+      throw new RecordingError(409, '录像清理未完成，请关闭占用文件的程序后重试。');
+    } finally {
+      delete job.deleting;
+    }
+  }
   const files = async (folder) =>
     fs.readdir(folder).catch((e) => {
       if (e.code === 'ENOENT') return [];
@@ -108,6 +267,7 @@ function createRecordingAPI({
       id: job.id,
       createdAt: job.createdAt,
       roomSize: job.roomSize,
+      ...(job.edition ? { edition: job.edition, perspective: job.perspective } : {}),
       story: job.story,
       status: job.status,
       capture: job.capture || null,
@@ -124,13 +284,19 @@ function createRecordingAPI({
       rawUrl: job.status === 'failed' && job.hasRaw ? media + '/webm' : null,
     };
   }
-  function normalizeTranscriptEntry(entry) {
+  function normalizeTranscriptEntry(entry, job) {
     if (
       !entry ||
       typeof entry !== 'object' ||
       typeof entry.id !== 'string' ||
       !entry.id ||
       typeof entry.text !== 'string'
+    )
+      return null;
+    if (
+      job.edition === 'zodiac' &&
+      job.perspective !== 'god' &&
+      privateNightEvents.has(entry.eventKind)
     )
       return null;
     const startedMs = Math.max(0, Math.round(Number(entry.startedMs) || 0));
@@ -144,6 +310,7 @@ function createRecordingAPI({
         ? { syncRevision: entry.syncRevision }
         : {}),
       kind: allowedKind,
+      ...eventFields(entry, job),
       seat: Number.isInteger(entry.seat) && entry.seat >= 0 && entry.seat < 12 ? entry.seat : null,
       name: typeof entry.name === 'string' ? entry.name.slice(0, 120) : '',
       round: Number.isInteger(entry.round) && entry.round >= 0 ? entry.round : null,
@@ -166,7 +333,7 @@ function createRecordingAPI({
     try {
       const value = JSON.parse(await fs.readFile(transcriptFile(job), 'utf8'));
       job.transcriptEntries = Array.isArray(value.entries)
-        ? value.entries.map(normalizeTranscriptEntry).filter(Boolean)
+        ? value.entries.map((e) => normalizeTranscriptEntry(e, job)).filter(Boolean)
         : [];
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
@@ -177,12 +344,12 @@ function createRecordingAPI({
   }
   async function writeTranscript(job, entries) {
     const normalized = entries
-      .map(normalizeTranscriptEntry)
+      .map((e) => normalizeTranscriptEntry(e, job))
       .filter(Boolean)
       .sort((a, b) => a.startedMs - b.startedMs || a.id.localeCompare(b.id));
     await fs.writeFile(
       transcriptFile(job) + '.tmp',
-      JSON.stringify({ version: 1, recordingId: job.id, entries: normalized }),
+      JSON.stringify(transcriptData(job, normalized)),
     );
     await fs.rename(transcriptFile(job) + '.tmp', transcriptFile(job));
     job.transcriptEntries = normalized;
@@ -281,7 +448,7 @@ function createRecordingAPI({
       body = transcriptVtt(entries);
       type = 'text/vtt; charset=utf-8';
     } else {
-      body = JSON.stringify({ version: 1, recordingId: job.id, entries }, null, 2);
+      body = JSON.stringify(transcriptData(job, entries), null, 2);
       type = 'application/json; charset=utf-8';
     }
     res.writeHead(200, {
@@ -376,20 +543,22 @@ function createRecordingAPI({
     assemble(job);
   }
   function exclusive(job, action) {
-    const pending = (job.pending || Promise.resolve()).then(action);
+    const pending = (job.pending || Promise.resolve()).then(() => {
+      if (jobs.get(job.id) !== job) throw new RecordingError(404, '找不到这局录制。');
+      return action();
+    });
     job.pending = pending.catch(() => {});
     return pending;
   }
   async function recover() {
+    if ((await fs.lstat(root).catch(() => null))?.isSymbolicLink()) throw unsafe();
     for (const name of await files(root)) {
       if (!idPattern.test(name)) continue;
       try {
+        await regularDirectory(path.join(root, name));
+        if (!(await fs.lstat(path.join(root, name, 'recording.json'))).isFile()) continue;
         const job = JSON.parse(await fs.readFile(path.join(root, name, 'recording.json'), 'utf8'));
-        if (
-          job.id !== name ||
-          !/^nightfall-\d{4}-\d{2}-\d{2}T[\d-]+-(6|12)-[a-f0-9-]{36}$/.test(job.filename)
-        )
-          continue;
+        if (!ownsName(job, name)) continue;
         jobs.set(job.id, job);
         await readTranscript(job);
         if (job.status === 'recording') await finish(job, false);
@@ -519,6 +688,14 @@ function createRecordingAPI({
         interval.unref();
       }
       if (name === 'api/recordings') {
+        if (req.method === 'GET' && new URL(req.url, sameOrigin).searchParams.has('library')) {
+          const recordings = await Promise.all(
+            [...jobs.values()]
+              .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+              .map(libraryEntry),
+          );
+          return sendJSON(res, 200, { recordings });
+        }
         if (req.method === 'GET')
           return sendJSON(res, 200, {
             recordings: [...jobs.values()]
@@ -527,7 +704,12 @@ function createRecordingAPI({
               .map(publicJob),
           });
         if (req.method === 'POST') {
-          const { roomSize, story, capture } = await readJSON(req, 4096);
+          const { roomSize, story, capture, edition, perspective } = await readJSON(req, 4096);
+          if (
+            edition === 'zodiac' &&
+            (roomSize !== 12 || story || !['public', 'god'].includes(perspective))
+          )
+            throw new RecordingError(400, '星座局需固定十二席并选择观战视角。');
           if (
             capture &&
             (capture.version !== 'portrait-1080-v2' ||
@@ -564,6 +746,7 @@ function createRecordingAPI({
             id,
             createdAt,
             roomSize,
+            ...(edition === 'zodiac' ? { edition, perspective, cast: zodiac.roster() } : {}),
             ...(capture
               ? {
                   capture: {
@@ -602,6 +785,10 @@ function createRecordingAPI({
       const job = match && jobs.get(match[1]),
         action = match?.[2] || '';
       if (!job) throw new RecordingError(404, '找不到这局录制。');
+      if (!action && req.method === 'DELETE') {
+        return sendJSON(res, 200, await exclusive(job, () => removeRecording(job)));
+      }
+      if (job.deleting) throw new RecordingError(409, '正在清理此录像。');
       if (!action && req.method === 'GET') {
         await readTranscript(job);
         return sendJSON(res, 200, publicJob(job));
@@ -620,11 +807,7 @@ function createRecordingAPI({
       }
       if (req.method === 'GET' && action === 'transcript') {
         await readTranscript(job);
-        return sendJSON(res, 200, {
-          version: 1,
-          recordingId: job.id,
-          entries: job.transcriptEntries,
-        });
+        return sendJSON(res, 200, transcriptData(job, job.transcriptEntries));
       }
       if (req.method === 'PUT' && action === 'transcript') {
         const body = await readJSON(req, 2 * 1024 * 1024),
@@ -634,7 +817,7 @@ function createRecordingAPI({
           const merged = new Map(current.map((entry) => [entry.id, entry]));
           let changed = false;
           for (const entry of incoming) {
-            const next = normalizeTranscriptEntry(entry);
+            const next = normalizeTranscriptEntry(entry, job);
             if (!next) continue;
             const previous = merged.get(next.id);
             if (previous?.syncRevision && previous.syncRevision >= (next.syncRevision || 0))

@@ -1,13 +1,23 @@
 'use strict';
 let spectatorPrefs = { perspective: 'god', railOpen: true, narratorEnabled: false };
 try {
-  const p = JSON.parse(localStorage.getItem('nightfall-spectator-v1') || '{}');
+  const p = JSON.parse(
+    localStorage.getItem(
+      globalThis.NightfallZodiac ? 'zodiac-spectator-v1' : 'nightfall-spectator-v1',
+    ) || '{}',
+  );
   spectatorPrefs = {
     perspective: p.perspective === 'public' ? 'public' : 'god',
     railOpen: p.railOpen !== false,
     narratorEnabled: p.narratorEnabled === true,
   };
 } catch {}
+if (globalThis.NightfallZodiac) {
+  spectatorPrefs.perspective = 'public';
+  spectatorPrefs.narratorEnabled = false;
+  if (globalThis.matchMedia?.('(max-width: 950px)').matches) spectatorPrefs.railOpen = false;
+}
+let presentingEvent = null;
 let observerEvents = [],
   commentaryQueue = [],
   currentCommentary = null,
@@ -133,6 +143,7 @@ function eyeMarkup(p, art = null) {
   );
 }
 const effects = globalThis.NightfallAudio?.create({
+  zodiac: !!globalThis.NightfallZodiac,
   isSpeaking: () => !!narration && !narration.paused && !narration.loading,
   save: (p) => {
     try {
@@ -143,7 +154,9 @@ const effects = globalThis.NightfallAudio?.create({
 try {
   effects?.configure(JSON.parse(localStorage.getItem('nightfall-effects-v1') || '{}'));
 } catch {}
-const dealCues = ['shuffle', 'deal', 'deal-alt', 'flip', 'flip-last'];
+const dealCues = globalThis.NightfallZodiac
+  ? ['orbit', 'eclipse', 'comet', 'land', 'land-alt', 'turn', 'seal']
+  : ['shuffle', 'deal', 'deal-alt', 'flip', 'flip-last'];
 effects?.preload(dealCues);
 const music = globalThis.NightfallAudio?.createMusic({
   isSpeaking: () => !!narration && !narration.paused && !narration.loading,
@@ -176,6 +189,11 @@ const sceneTitles = {
   poison: ['⚗', '女巫 · 毒药'],
   'witch-idle': ['⚗', '女巫 · 收起药瓶'],
 };
+function scoreEvent(kind) {
+  if (!globalThis.NightfallZodiac || !music) return;
+  const score = NightfallAudio.zodiacScore(kind, game.winner);
+  if (score) music.setTrack(...score);
+}
 function clearSceneMotion() {
   motionVersion++;
   sceneMotion = null;
@@ -186,6 +204,10 @@ function clearSceneMotion() {
   if (focused) renderPlayers();
 }
 function positionRevealCards() {
+  if (dealState?.view) {
+    dealState.view.resize();
+    return;
+  }
   const node = $('sceneEffect');
   if (
     sceneMotion?.kind !== 'reveal' ||
@@ -207,7 +229,9 @@ function positionRevealCards() {
     const w = card.offsetWidth,
       h = card.offsetHeight,
       x = face.left + face.width / 2 - host.left,
-      y = (portrait ? face.top + face.height / 2 : face.bottom + 14) - host.top;
+      y =
+        (portrait || globalThis.NightfallZodiac ? face.top + face.height / 2 : face.bottom + 14) -
+        host.top;
     card.style.left =
       (portrait ? Math.max(w / 2 + 2, Math.min(host.width - w / 2 - 2, x)) : x) + 'px';
     card.style.top =
@@ -215,6 +239,10 @@ function positionRevealCards() {
   });
 }
 function renderSceneMotion() {
+  if (dealState?.zodiac) {
+    ZodiacOpening.mount(dealState);
+    return;
+  }
   const node = $('sceneEffect');
   if (!sceneMotion) {
     node.classList.add('hidden');
@@ -257,7 +285,8 @@ function renderSceneMotion() {
         if (!seat || !card) return;
         const r = seat.getBoundingClientRect();
         card.style.setProperty('--card-x', r.left + r.width / 2 - host.left + 'px');
-        card.style.setProperty('--card-y', r.bottom - host.top + 'px');
+        const y = globalThis.NightfallZodiac ? r.top + r.height / 2 : r.bottom;
+        card.style.setProperty('--card-y', y - host.top + 'px');
       });
     }
   } else if (sceneMotion.kind === 'reveal') {
@@ -314,8 +343,40 @@ function renderSceneMotion() {
       '</p></div></div>';
   }
 }
+async function zodiacDealStage(token, reveal) {
+  const version = ++motionVersion;
+  const { split, end, advance } = ZodiacOpening;
+  const from = reveal ? split : 0,
+    to = reveal ? end : split;
+  if (!reveal) {
+    dealState = { zodiac: true, stage: 'flight', elapsed: -1, dealt: 0, revealed: 0 };
+    sceneMotion = { kind: 'deal' };
+    renderAll();
+    renderSceneMotion();
+    effects?.preload(Object.keys(NightfallAudio.zodiacSources));
+  } else {
+    dealState.stage = 'reveal';
+    sceneMotion = { kind: 'reveal' };
+    renderAll();
+  }
+  const state = dealState;
+  const valid = () => version === motionVersion && token === epoch && dealState === state;
+  const ok = await presentationWait(to - from, token, valid, false, (progress) => {
+    if (valid()) advance(state, from + (to - from) * progress, token);
+  });
+  if (!ok || !valid()) return false;
+  if (state.elapsed < to) advance(state, to, token);
+  if (reveal) {
+    dealState = null;
+    clearSceneMotion();
+    renderAll();
+  }
+  return true;
+}
 async function animateDeal(token) {
   effects?.preload(dealCues);
+  if (globalThis.NightfallZodiac && typeof ZodiacOpening !== 'undefined')
+    return zodiacDealStage(token, false);
   const version = ++motionVersion;
   dealState = { dealt: 0, elapsed: 0, stage: 'flight' };
   sceneMotion = { kind: 'deal' };
@@ -343,6 +404,7 @@ async function animateDeal(token) {
   return ok || token === epoch;
 }
 async function revealDeal(token) {
+  if (dealState?.zodiac) return zodiacDealStage(token, true);
   const version = ++motionVersion;
   dealState = { dealt: size, revealed: 0, stage: 'reveal' };
   sceneMotion = { kind: 'reveal' };
@@ -370,6 +432,7 @@ async function revealDeal(token) {
 function animateEvent(event, token) {
   if (!sceneTitles[event.kind] || (event.private && spectatorPrefs.perspective !== 'god'))
     return Promise.resolve();
+  if (!event.private) scoreEvent(event.kind);
   const version = ++motionVersion;
   nightFocus = event.private && event.actors ? event : null;
   sceneMotion = { kind: event.kind, event };
@@ -432,6 +495,8 @@ function seatEffectClass(p) {
   );
 }
 function seatDecorations(p) {
+  // The zodiac card already prints the cause of elimination below the name.
+  if (globalThis.NightfallZodiac && (!p.alive || game.phase === 'ended')) return '';
   const eliminated = eliminationInfo(p),
     mark = eliminated
       ? '<span class="elimination-mark"><i aria-hidden="true">' +
@@ -501,6 +566,7 @@ function seatDecorations(p) {
   );
 }
 function positionSeatOverlays() {
+  if (globalThis.NightfallZodiac) return;
   if (typeof document.querySelector !== 'function') return;
   const scene = $('tableScene').getBoundingClientRect();
   const players = Array.from(document.querySelectorAll('[data-player]'));
@@ -545,7 +611,10 @@ const recordScroll = {
 };
 function saveSpectatorPrefs() {
   try {
-    localStorage.setItem('nightfall-spectator-v1', JSON.stringify(spectatorPrefs));
+    localStorage.setItem(
+      globalThis.NightfallZodiac ? 'zodiac-spectator-v1' : 'nightfall-spectator-v1',
+      JSON.stringify(spectatorPrefs),
+    );
   } catch {}
 }
 function publicSettlement() {
@@ -635,7 +704,8 @@ function startCaptionClock(current) {
   tick();
 }
 function positionBubble() {
-  if (!speechBubble || typeof document.querySelector !== 'function') return;
+  if (globalThis.NightfallZodiac || !speechBubble || typeof document.querySelector !== 'function')
+    return;
   const player = document.querySelector('[data-player="' + speechBubble.id + '"]'),
     bubble = $('speechBubble'),
     viewport = $('tableViewport');
@@ -747,6 +817,7 @@ function focusSpeakingSeat(id) {
             : face.top + face.height / 2 - v.top - v.height / 2;
     }
     if (
+      !globalThis.NightfallZodiac &&
       globalThis.innerWidth <= 1100 &&
       typeof viewport.scrollIntoView === 'function' &&
       (p.top < 70 || p.bottom > globalThis.innerHeight - 64)
@@ -819,7 +890,9 @@ async function showPlayerSpeech(line, { kind = 'dialogue', token = epoch } = {})
     renderPlayers();
   }
   const ok =
-    voiceEnabled || kind === 'replay' ? await speakText(line.text, { kind, seat: line.id }) : false;
+    !globalThis.NightfallZodiac && (voiceEnabled || kind === 'replay')
+      ? await speakText(line.text, { kind, seat: line.id })
+      : false;
   if (version !== bubbleVersion || token !== epoch) return;
   if (kind !== 'replay' && !(await waitForTurn(token, 0))) return;
   if (version !== bubbleVersion || token !== epoch) return;
@@ -829,6 +902,11 @@ async function showPlayerSpeech(line, { kind = 'dialogue', token = epoch } = {})
     renderPlayers();
     await presentationWait(250, token, () => version === bubbleVersion, kind === 'replay');
   } else {
+    if (globalThis.NightfallZodiac) {
+      speechBubble.stage = 'reading';
+      applyCaption(speechBubble, NightfallObserver.captionFrame(speechBubble.segments, 0));
+      renderPlayers();
+    }
     const fallbackTranscriptId =
       kind !== 'replay' && typeof recordingTranscriptBegin === 'function'
         ? recordingTranscriptBegin({
@@ -836,22 +914,31 @@ async function showPlayerSpeech(line, { kind = 'dialogue', token = epoch } = {})
             seat: line.id,
             name: name(line.id),
             text: line.text,
+            stage: line.lastWords ? 'lastWords' : line.pk ? 'pk' : 'initial',
             speechStatus: 'fallback-reading',
           })
         : null;
     speechBubble.stage = 'reading';
     renderPlayers();
     await presentationWait(
-      NightfallObserver.readingTime(line.text),
+      NightfallObserver.readingTime(line.text) *
+        (globalThis.NightfallZodiac
+          ? turnDelay === 300
+            ? 0.5
+            : turnDelay === 2600
+              ? 1.375
+              : 1
+          : 1),
       token,
       () => version === bubbleVersion,
       kind === 'replay',
       (progress) => {
-        if (version === bubbleVersion && token === epoch && speechBubble)
-          applyCaption(
-            speechBubble,
-            NightfallObserver.captionFrame(speechBubble.segments, progress),
-          );
+        if (version === bubbleVersion && token === epoch && speechBubble) {
+          const frame = NightfallObserver.captionFrame(speechBubble.segments, progress);
+          if (globalThis.NightfallZodiac && speechBubble.segments[frame.index])
+            frame.text = speechBubble.segments[frame.index].text;
+          applyCaption(speechBubble, frame);
+        }
       },
       { catchUp: false },
     );
@@ -874,14 +961,38 @@ async function flushCommentary(token) {
     }
     clearBubble();
     currentCommentary = event;
+    presentingEvent = event;
     renderSpectator();
     const animation = animateEvent(event, token);
     const version = commentaryVersion;
     const text = observerText(event);
-    const narratorRequested = spectatorPrefs.narratorEnabled;
+    const narratorRequested = !globalThis.NightfallZodiac && spectatorPrefs.narratorEnabled;
+    if (globalThis.NightfallZodiac && typeof renderPortrait === 'function') renderPortrait();
+    const metadata = globalThis.NightfallZodiac
+      ? {
+          eventKind: event.kind,
+          round: event.round,
+          ...(event.kind === 'vote-reveal'
+            ? {
+                stage: event.voteRound ? 'pk' : 'initial',
+                voter: event.voter,
+                target: event.target ?? null,
+              }
+            : {}),
+          ...(event.kind === 'vote-summary' ? { stage: event.voteRound ? 'pk' : 'initial' } : {}),
+          ...(['winner', 'no-winner'].includes(event.kind) && game.phase === 'ended'
+            ? { revealedRoles: game.players.map((p) => p.role) }
+            : {}),
+        }
+      : {};
     const silentCommentaryId =
       !narratorRequested && typeof recordingTranscriptBegin === 'function'
-        ? recordingTranscriptBegin({ kind: 'commentary', text, speechStatus: 'fallback-reading' })
+        ? recordingTranscriptBegin({
+            kind: 'commentary',
+            text,
+            speechStatus: 'fallback-reading',
+            ...metadata,
+          })
         : null;
     const ok = narratorRequested
       ? await speakText(text, {
@@ -905,21 +1016,56 @@ async function flushCommentary(token) {
         recordingTranscriptEnd(silentCommentaryId, 'interrupted');
       return;
     }
-    const duration = ok ? 120 : narratorRequested ? NightfallObserver.readingTime(text) : 150;
+    const pages =
+      globalThis.NightfallZodiac && typeof portraitMode !== 'undefined' && portraitMode
+        ? NightfallObserver.commentaryPages(text)
+        : [text];
+    const duration = ok
+      ? 120
+      : narratorRequested
+        ? NightfallObserver.readingTime(text)
+        : globalThis.NightfallZodiac
+          ? event.kind === 'vote-reveal'
+            ? 480
+            : event.kind === 'vote-summary'
+              ? 2100
+              : Math.min(4500, Math.max(900, Array.from(text).length * 64))
+          : 150;
     const fallbackCommentaryId =
       !ok && narratorRequested && typeof recordingTranscriptBegin === 'function'
         ? recordingTranscriptBegin({ kind: 'commentary', text, speechStatus: 'fallback-reading' })
         : silentCommentaryId;
-    await presentationWait(duration, token, () => version === commentaryVersion);
+    for (const page of pages) {
+      if (version !== commentaryVersion || token !== epoch) break;
+      if (pages.length > 1) {
+        event.captionPage = page;
+        renderPortraitCaption();
+      }
+      await presentationWait(
+        pages.length > 1 ? Math.max(1600, Array.from(page).length * 125) : duration,
+        token,
+        () => version === commentaryVersion,
+      );
+    }
+    delete event.captionPage;
     if (fallbackCommentaryId && typeof recordingTranscriptEnd === 'function')
       recordingTranscriptEnd(
         fallbackCommentaryId,
         token === epoch ? 'fallback-reading' : 'interrupted',
       );
+    if (presentingEvent === event) presentingEvent = null;
     if (token === epoch) endEyeEvent(event);
   }
 }
 function setPerspective(value) {
+  if (
+    globalThis.NightfallZodiac &&
+    typeof activeRecording !== 'undefined' &&
+    (activeRecording || recordingPreparing)
+  ) {
+    $('perspectiveInput').value = spectatorPrefs.perspective;
+    return;
+  }
   spectatorPrefs.perspective = value === 'public' ? 'public' : 'god';
   commentaryVersion++;
   wakePresentation();
@@ -954,9 +1100,15 @@ function renderSpectator() {
   $('perspectiveLabel').textContent =
     spectatorPrefs.perspective === 'god'
       ? '上帝视角 · 可见身份与已结算行动'
-      : '普通观战 · 隐藏夜间秘密';
+      : globalThis.NightfallZodiac
+        ? '隐藏身份 · 终局揭晓'
+        : '普通观战 · 隐藏夜间秘密';
   document.body.classList.toggle('rail-collapsed', !spectatorPrefs.railOpen);
-  $('railToggle').textContent = spectatorPrefs.railOpen ? '收起记录' : '展开记录';
+  $('railToggle').textContent = spectatorPrefs.railOpen
+    ? '收起记录'
+    : globalThis.NightfallZodiac
+      ? '查看对局记录'
+      : '展开记录';
   $('mobileRecordToggle').textContent = spectatorPrefs.railOpen ? '收起记录 ↓' : '查看观战记录 ↑';
   $('mobileRecordToggle').setAttribute('aria-expanded', String(spectatorPrefs.railOpen));
   $('railToggle').setAttribute('aria-expanded', String(spectatorPrefs.railOpen));
@@ -993,6 +1145,7 @@ function renderSpectator() {
       )
       .join('') || '<p class="record-empty">开局后，这里将记录关键节点的讲解。</p>';
   $('mobileRecordToggle').classList.toggle('hidden', view !== 'table');
+  if (typeof renderRecordsPanel === 'function') renderRecordsPanel();
   renderBubble();
   syncRecordScroll();
   if (typeof renderPortrait === 'function') renderPortrait();
@@ -1041,6 +1194,9 @@ function spectatorExport(perspective = spectatorPrefs.perspective) {
     round: game.round,
     phase: game.phase === 'hunter' && perspective === 'public' ? 'settlement' : game.phase,
     winner: game.winner,
+    ...(globalThis.NightfallZodiac && game.phase === 'ended'
+      ? { reason: game.winReason, agentUsage: usageSummary(), voteHistory: game.voteHistory }
+      : {}),
     log: game.logs.filter((l) => !l.private || perspective === 'god').map((l) => l.text),
     speeches: transcript.map((t) => ({ ...t })),
     commentary: observerEvents
@@ -1073,6 +1229,7 @@ function resetSpectator() {
   document.body.classList.remove('presentation-paused');
   wakePresentation();
   speechBubble = null;
+  presentingEvent = null;
   observerEvents = [];
   commentaryQueue = [];
   currentCommentary = null;

@@ -2,6 +2,8 @@
 const { AgentConfigError } = require('./agent-config.cjs');
 const AgentRequest = require('./agent-request.js');
 const { normalizeSpeechEndpoint } = require('./voice.cjs');
+// A JSON request cannot supply this server-only proof of an endpoint match.
+const savedAgentEndpoint = Symbol('savedAgentEndpoint');
 function createCredentialResolver(store) {
   return async (body, kind = 'agent') => {
     if (
@@ -31,7 +33,9 @@ function createCredentialResolver(store) {
     } catch {}
     if (!matches)
       throw new AgentConfigError(409, 'PROFILE_CHANGED', '配置已修改，请先保存后重试。');
-    return { ...body, apiKey: credential.apiKey };
+    const resolved = { ...body, apiKey: credential.apiKey };
+    if (kind === 'agent') Object.defineProperty(resolved, savedAgentEndpoint, { value: true });
+    return resolved;
   };
 }
-module.exports = { createCredentialResolver };
+module.exports = { createCredentialResolver, savedAgentEndpoint };

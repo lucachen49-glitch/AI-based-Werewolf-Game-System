@@ -78,7 +78,7 @@ function buildProfiles(saved) {
       !stored.personalityPreset && stored.personality === LEGACY_PERSONALITIES[i % 6]
         ? { ...stored, personality: PERSONALITIES[i] }
         : stored;
-    return {
+    const profile = {
       avatar: AVATARS[i],
       control: 'local',
       endpoint: '',
@@ -106,6 +106,7 @@ function buildProfiles(saved) {
       connection: 'untested',
       connectionError: '',
     };
+    return Zodiac ? Zodiac.bind(profile, i) : profile;
   });
 }
 
@@ -124,7 +125,7 @@ function agentConfigServiceAvailable() {
 
 function serializedProfilesFor(value, { includeSecrets = true } = {}) {
   return value.map(({ key, voiceKey, connection, connectionError, ...p }) => ({
-    ...p,
+    ...(Zodiac && p.castId ? Zodiac.serialize(p) : p),
     historyContext: 'full',
     ...(includeSecrets && p.rememberKey && key ? { key } : {}),
     ...(p.rememberKey === false ? { clearKey: true } : {}),
@@ -376,6 +377,12 @@ function openAgent(id) {
   $('modalTitle').textContent = `${id + 1} 号 · ${p.name}`;
   $('modalSubtitle').textContent = '独立配置形象、人格与模型，不会暴露本局身份。';
   $('nameInput').value = p.name;
+  if (Zodiac) {
+    const c = Zodiac.cast[id];
+    $('modalTitle').textContent = id + 1 + '号 ' + c.sign + ' · ' + c.nick;
+    $('modalSubtitle').textContent = c.title + ' · ' + c.style;
+    $('nameInput').readOnly = true;
+  }
   $('controlInput').value = p.control;
   $('modelInput').value = p.model;
   $('endpointInput').value = p.endpoint;
@@ -390,7 +397,13 @@ function openAgent(id) {
   fillPersonalityForm(p);
   $('avatarUpload').value = '';
   fillVoiceForm(p, id);
-  fillManorForm(p, id);
+  if (Zodiac) {
+    const art = document.createElement('img');
+    art.src = Zodiac.path(p.castId, 'thumb');
+    art.alt = p.name;
+    $('manorPortraitPreview').replaceChildren(art);
+    $('manorPortraitInput').replaceChildren(new Option(p.manorPortrait, p.manorPortrait));
+  } else fillManorForm(p, id);
   updateVoiceMatch();
   $('connectionState').textContent =
     'API 协议 · Responses，支持网站地址、/v1 或完整路径，测试会产生一次请求';
@@ -448,7 +461,7 @@ function modalProfile() {
   const previous = profiles[selectedAgent];
   const next = {
     ...previous,
-    name: $('nameInput').value.trim() || NAMES[selectedAgent],
+    name: Zodiac ? previous.name : $('nameInput').value.trim() || NAMES[selectedAgent],
     avatar: Avatar.normalize(draftAvatar, selectedAgent),
     manorPortrait: Manor.normalize($('manorPortraitInput').value, selectedAgent),
     control: $('controlInput').value,
@@ -468,7 +481,7 @@ function modalProfile() {
       },
       selectedAgent,
     ),
-    ...voiceForm(),
+    ...(Zodiac ? {} : voiceForm()),
     connection: 'untested',
     connectionError: '',
   };
@@ -662,6 +675,8 @@ function saveAgent() {
     toast('请填写接口地址与模型名称');
     return;
   }
+  if (Zodiac && !$('personalityInput').value.trim())
+    p.personality = Zodiac.cast[selectedAgent].style;
   profiles[selectedAgent] = p;
   if (!persist(true)) {
     profiles[selectedAgent] = previous;
@@ -739,7 +754,7 @@ async function testConnection(profile = modalProfile(), updateModal = true, batc
   update('testing');
   if (updateModal) $('connectionState').textContent = '正在请求接口…';
   try {
-    if (profile.control !== 'api') throw Error('当前选择的是本地模拟，请先切换为 API Agent');
+    if (profile.control !== 'api') throw Error('当前选择的是离线模拟，请先切换为大模型 Agent');
     await apiCall(profile, [{ role: 'user', content: 'Reply with OK.' }], {
       requestController,
     });
@@ -748,6 +763,8 @@ async function testConnection(profile = modalProfile(), updateModal = true, batc
       return false;
     }
     update('ok');
+    if (Zodiac && (!updateModal || signature === connectionSignature(savedProfile)))
+      agentLatencies.set(savedProfile, Math.round(performance.now() - begin));
     const text = `连接成功 · ${Math.round(performance.now() - begin)}ms`;
     if (updateModal) $('connectionState').textContent = text;
     if (!batch) toast(text);
@@ -788,7 +805,7 @@ async function testConnection(profile = modalProfile(), updateModal = true, batc
   }
 }
 
-async function testAll() {
+async function testAll(failedOnly = false) {
   if (busy) {
     toast('请在对局结束或重置后测试连接');
     return;
@@ -797,9 +814,11 @@ async function testAll() {
     toast('正在测试连接，请等待当前测试完成');
     return;
   }
-  const api = profiles.slice(0, size).filter((p) => p.control === 'api');
+  const api = profiles
+    .slice(0, size)
+    .filter((p) => p.control === 'api' && (failedOnly !== true || p.connection === 'error'));
   if (!api.length) {
-    toast('尚未配置 API Agent，本地模拟无需连接');
+    toast(failedOnly === true ? '没有需要重测的席位' : '尚未配置大模型 Agent，离线模拟无需连接');
     return;
   }
   const batch = {
@@ -840,6 +859,7 @@ async function testAll() {
   toast(
     batch.cancelled
       ? '连接测试已停止'
-      : batch.blockedReason || `${ok} / ${api.length} 个 API Agent 连接成功`,
+      : batch.blockedReason ||
+          `${ok} / ${api.length} 个${Zodiac ? '大模型' : ' API'} Agent 连接成功`,
   );
 }

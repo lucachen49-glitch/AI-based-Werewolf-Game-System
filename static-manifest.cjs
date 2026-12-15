@@ -15,6 +15,19 @@ const allowed = new Set([
   'image-settings.css',
   'image-settings.js',
   'manor.js',
+  'zodiac.js',
+  'zodiac-opening.js',
+  'zodiac-opening.css',
+  'zodiac.css',
+  'studio.css',
+  'studio.js',
+  'library.js',
+  'zodiac-portrait.css',
+  'zodiac-topics.js',
+  'assets/zodiac/stage.webp',
+  ...require('./zodiac.js').cast.flatMap(({ id }) =>
+    ['', '-thumb', '-closed'].map((s) => 'assets/zodiac/' + id + s + '.webp'),
+  ),
   'manor.css',
   'manor-twelve.css',
   'theme.css',
@@ -42,6 +55,7 @@ const types = {
 allowed.add('assets/sfx/wolf-attack-v4.wav');
 for (const name of require('./soundfx.js').names) allowed.add(require('./soundfx.js').source(name));
 Object.values(require('./soundfx.js').musicTracks).forEach((file) => allowed.add(file));
+Object.values(require('./soundfx.js').zodiacSources).forEach((file) => allowed.add(file));
 [
   'avatar.js',
   'agent-request.js',

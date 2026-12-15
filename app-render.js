@@ -61,12 +61,26 @@ async function toggleFullscreen() {
 }
 
 function avatarHTML(p) {
+  if (Zodiac && p.castId && !failedPortraits.has(p.castId))
+    return (
+      '<img src="' +
+      Zodiac.path(p.castId, 'thumb') +
+      '" data-portrait="' +
+      p.castId +
+      '" alt="' +
+      esc(p.name) +
+      '">'
+    );
   return Avatar.valid(p.avatar) && p.avatar.startsWith('data:image/')
     ? `<img src="${esc(p.avatar)}" alt="${esc(p.name)}的卡通形象">`
     : `<span>${esc(p.avatar)}</span>`;
 }
 
 function manorPortrait(profile, seat) {
+  if (Zodiac) {
+    const c = Zodiac.cast[seat];
+    return failedPortraits.has(c.id) ? null : c;
+  }
   const storyPortrait =
     typeof sessionStory !== 'undefined' && (sessionStory?.roomSize || 6) === size
       ? sessionStory?.characters[seat]?.portraitId
@@ -81,6 +95,7 @@ function manorPortrait(profile, seat) {
 
 function seatAvatarHTML(profile, seat) {
   const art = manorPortrait(profile, seat);
+  if (Zodiac && art) return avatarHTML({ ...profile, castId: art.id });
   return art
     ? '<img src="' +
         Manor.imagePath(art.id, true) +
@@ -93,6 +108,7 @@ function seatAvatarHTML(profile, seat) {
 }
 
 function name(id) {
+  if (Zodiac) return Zodiac.cast[id].nick;
   return (
     (typeof sessionStory !== 'undefined' && (sessionStory?.roomSize || 6) === size
       ? sessionStory?.characters[id]?.name
@@ -139,7 +155,9 @@ function addSpeech(id, text) {
 function syncLogs(night) {
   game.logs.slice(logCursor).forEach((l) => {
     if (!l.private) addFeed(l.phase === 'night' ? '☾' : '✦', l.text, 'notice');
-    const e = NightfallObserver.commentary(l, /^天亮了/.test(l.text) ? night : null);
+    const e = NightfallObserver.commentary(l, /^天亮了/.test(l.text) ? night : null, !!Zodiac);
+    if (Zodiac && e?.kind === 'winner' && game.winReason)
+      e.publicText = e.godText = l.text + game.winReason + '。';
     if (e) addObserver(e);
   });
   logCursor = game.logs.length;
@@ -202,7 +220,9 @@ function renderStatus() {
     : game.phase === 'ended'
       ? '再来一局'
       : game.phase === 'lobby'
-        ? '开始游戏'
+        ? Zodiac
+          ? '开始观战'
+          : '开始游戏'
         : visiblePause
           ? '对局已暂停'
           : '自动对局中';
@@ -218,7 +238,10 @@ function renderStatus() {
   $('pauseBtn').textContent = visiblePause ? '▶ 继续对局' : 'Ⅱ 暂停';
   $('pauseBtn').setAttribute('aria-pressed', String(visiblePause));
   $('endStalemateBtn').hidden = stalemateRound === null;
-  $('gameKicker').textContent = BOARDS[size].title + ' · 全 AI 自动对局';
+  $('gameKicker').textContent = Zodiac
+    ? 'ZODIAC SHOW    /    12 PLAYERS'
+    : BOARDS[size].title + ' · 全 AI 自动对局';
+  if (Zodiac) document.body.dataset.phase = phase;
   $('centerHint').textContent =
     game.phase === 'lobby'
       ? '一键开始 · 随机发牌'
@@ -256,6 +279,12 @@ function renderStatus() {
   renderWatchMode();
   if (typeof renderStory === 'function') renderStory();
   if (typeof recordingUpdateControls === 'function') recordingUpdateControls();
+  if (Zodiac) {
+    $('reviewGame').hidden = game.phase !== 'ended';
+    $('startBtn').hidden = busy;
+    $('pauseBtn').hidden = !busy;
+    $('resetBtn').hidden = game.phase === 'lobby' && !busy;
+  }
 }
 
 function visibleRoleBadge(player, reveal, card = false) {
@@ -299,6 +328,12 @@ function visibleRoleBadge(player, reveal, card = false) {
 }
 
 function renderPlayers() {
+  if (Zodiac)
+    $('skipLine').hidden =
+      !speechBubble ||
+      paused ||
+      !busy ||
+      (typeof activeRecording !== 'undefined' && !!activeRecording);
   const reveal = spectatorPrefs.perspective === 'god' || game.phase === 'ended';
   $('tableScene').classList.toggle('twelve', size === 12);
   $('tableScene').classList.toggle('manor-six', size === 6);
@@ -340,6 +375,24 @@ function renderPlayers() {
                   : active
                     ? '思考中'
                     : '存活';
+      if (Zodiac) {
+        const c = Zodiac.cast[i],
+          hidden = publicNight() || publicSettlement();
+        const status = hidden && p.alive ? '' : state;
+        const image = failedPortraits.has(c.id)
+          ? esc(c.glyph)
+          : '<img src="' +
+            Zodiac.path(c.id, eyesClosed(p) ? 'closed' : '') +
+            '" data-portrait="' +
+            c.id +
+            '" alt="">';
+        return `<article class="star-player ${p.alive ? '' : 'dead'} ${active && !hidden ? 'acting' : ''} ${speaking ? 'speaking' : ''} ${pulsing ? 'pulsing' : ''} ${seatEffectClass(p)}" style="--star:${c.color};--slot:${i < 6 ? i + 1 : 12 - i};--lane:${i < 6 ? 1 : 3}" data-player="${i}" data-eyes="${eyesClosed(p) ? 'closed' : 'open'}">
+        <button class="seat-profile" aria-label="${i + 1}号 ${c.sign} ${c.nick}，${esc(status)}，查看发言记录"><span class="player-avatar face-anchor">${image}</span>
+        <span class="z-no">${i + 1}</span><span class="z-glyph">${c.glyph}</span>
+        <span class="z-name">${c.sign}<small>${c.nick}</small></span>
+        <span class="z-state">${game.phase === 'lobby' ? c.title : visibleRoleBadge(p, reveal)}${game.phase !== 'lobby' && status && status !== '存活' ? '<b>' + esc(status) + '</b>' : ''}</span></button>
+        ${seatDecorations(p)}</article>`;
+      }
       if (size === 6 || size === 12) {
         const at = Manor.layout(size)[i],
           art = manorPortrait(profile, i);
@@ -457,6 +510,18 @@ function renderPlayers() {
       );
     })
     .join('');
+  if (Zodiac) {
+    const phase = publicSettlement() ? 'settlement' : game.phase;
+    $('stageLine').textContent =
+      phase === 'lobby'
+        ? '全员就位'
+        : phase === 'ended'
+          ? game.winner
+            ? game.winner + '阵营胜利'
+            : '本局无胜方'
+          : '第 ' + game.round + ' 轮　' + phaseLabels[phase];
+    $('stageSeats').textContent = phase === 'lobby' ? '12 位嘉宾' : game.alive().length + ' 人存活';
+  }
   $('seatCount').textContent = game.alive().length + ' / ' + size;
   positionSeatOverlays();
   renderBubble();
@@ -485,7 +550,7 @@ function renderTranscript() {
           '<article class="record-entry"><div><span class="record-avatar">' +
           seatAvatarHTML(profiles[l.id], l.id) +
           '</span><b>' +
-          esc(l.id + 1 + ' 号 · ' + name(l.id)) +
+          esc(l.id + 1 + ' 号 · ' + (Zodiac ? Zodiac.cast[l.id].sign + ' ' : '') + name(l.id)) +
           '</b><small>第 ' +
           l.round +
           ' 轮 · ' +
@@ -510,11 +575,11 @@ function renderAction() {
   let title, detail, kicker;
   if (game.phase === 'lobby') {
     kicker = 'READY TO WATCH';
-    title = '配置好 AI，剩下的交给这张桌子。';
+    title = '十二位星座嘉宾已就位';
     detail =
       '点击开始，系统随机发牌；全部 ' +
       size +
-      ' 个席位自动行动、发言、投票，直到分出胜负。未配置的席位使用本地模拟。';
+      ' 个席位自动行动、发言、投票，直到分出胜负。未配置的席位使用离线模拟。';
   } else if (game.phase === 'ended') {
     kicker = 'THE TRUTH IS OUT';
     title = !game.winner
@@ -523,6 +588,7 @@ function renderAction() {
         ? '☀ 好人找到了真相'
         : '☾ 狼人赢得了黑夜';
     detail = '本局共进行 ' + game.round + ' 轮，所有身份已揭晓。点击“再来一局”重新随机发牌。';
+    if (Zodiac) detail = '第 ' + game.round + ' 轮 · ' + game.winReason + '，所有身份已揭晓。';
   } else if (runError) {
     kicker = 'GAME STOPPED';
     title = '对局已停止';
@@ -578,7 +644,7 @@ function renderAction() {
     if (voting.failed.length) title += ' · 待手动重试';
     else if (paused) title += ' · 已暂停';
     detail = hiddenNight
-      ? '夜间行动正在等待处理。普通观战不会显示行动席位、角色或诊断信息。'
+      ? '夜间行动正在等待处理。当前视角隐藏行动席位、角色和诊断信息。'
       : nightBatch
         ? '首轮一致即定刀，否则进行第二轮确认，再按有效票多数定刀。' +
           (paused ? ' 对局已暂停，已返回结果会保留。' : '')
@@ -671,6 +737,19 @@ function renderAction() {
       apiDetail = detail;
     }
   }
+  if (Zodiac) $('actionPanel').hidden = game.phase === 'lobby' && !runError;
+  if (Zodiac) {
+    $('actionPanel').classList.toggle(
+      'compact-status',
+      !runError &&
+        !paused &&
+        stalemateRound === null &&
+        game.phase !== 'ended' &&
+        !apiWaiting &&
+        !voting?.failed.length,
+    );
+    if (!paused && !runError && !currentAPI && game.phase !== 'ended') detail = '';
+  }
   $('portraitAPIDialogTitle').textContent = currentAPI ? apiTitle : '接口状态';
   $('portraitAPIDialogText').textContent = currentAPI ? apiDetail : '';
   if (!currentAPI && $('portraitAPIDialog').open) $('portraitAPIDialog').close();
@@ -733,7 +812,7 @@ function connectionInfo(profile) {
     return {
       state: 'local',
       className: 'local',
-      label: '本地模拟',
+      label: Zodiac ? '离线模拟' : '本地模拟',
       seatLabel: '本地模拟',
       detail: '此席位使用本地模拟，无需连接网络。',
     };
@@ -766,7 +845,7 @@ function connectionInfo(profile) {
       className: 'unknown',
       label: '尚未测试',
       seatLabel: 'API 未测试',
-      detail: '尚未验证连接，请先到 Agent 配置页测试连接。',
+      detail: '尚未验证连接，请在「AI 嘉宾管理」测试连接。',
     },
   };
   const state = Object.hasOwn(states, profile.connection) ? profile.connection : 'untested';
@@ -791,7 +870,34 @@ function setConnection(profile, state, error = '') {
   if (profiles.includes(profile)) renderConnectionViews();
 }
 
+function maskAgentState() {
+  return (
+    Zodiac &&
+    spectatorPrefs.perspective === 'public' &&
+    !['lobby', 'ended'].includes(game.phase) &&
+    !hostDiagnostics
+  );
+}
 function renderAgents() {
+  const masked = maskAgentState();
+  if (Zodiac) {
+    const api = profiles.filter((p) => p.control === 'api');
+    $('offlineCount').textContent = size - api.length;
+    const count = (state) => api.filter((p) => p.connection === state).length;
+    $('agentOverview').textContent = masked
+      ? '猜狼模式下隐藏本局连接状态及耗时。'
+      : '在线 ' +
+        count('ok') +
+        ' · 失败 ' +
+        count('error') +
+        ' · 未测试 ' +
+        count('untested') +
+        ' · 测试会调用模型接口';
+    $('bulkAgents').disabled = busy || !!connectionBatch || connectionTests > 0;
+    $('retryConnections').disabled =
+      busy || !!connectionBatch || connectionTests > 0 || !count('error');
+    $('hostDiagnostics').hidden = !masked;
+  }
   $('agentCount').textContent = `${size} 个席位`;
   $('configuredCount').textContent = profiles
     .slice(0, size)
@@ -799,9 +905,10 @@ function renderAgents() {
   // eslint-disable-next-line no-unsanitized/property -- Values are escaped or come from local render helpers that escape dynamic content.
   $('agentGrid').innerHTML = profiles
     .slice(0, size)
+    .map((p) => (masked ? { ...p, connection: 'untested', connectionError: '' } : p))
     .map(
       (p, i) =>
-        `<article class="agent-card" data-agent-card="${i}" data-connection="${connectionInfo(p).state}"><div class="agent-head"><div class="agent-avatar">${avatarHTML(p)}</div><div><h3>${esc(p.name)}</h3><span class="agent-meta">${i + 1} 号位 · 独立人格 · 自动行动</span></div></div>${connectionBadge(p)}<p class="personality-preview">${esc(p.personality)}</p><p class="agent-reasoning">幽默程度 · ${esc(HUMOR_LEVELS[p.humorLevel].label)}</p>${p.control === 'api' && p.connection === 'error' && p.connectionError ? `<p class="agent-error">${esc(p.connectionError)}${!p.key ? '；此席位未填写密钥，请补填并保存。' : ''}</p>` : ''}<div class="agent-fields"><div class="agent-field"><span>模型</span><strong>${esc(p.control === 'local' ? '规则模拟引擎' : p.model || '未填写')}</strong></div><div class="agent-field"><span>接口</span><strong>${esc(p.control === 'local' ? '无需网络' : p.endpoint || '未填写')}</strong></div></div>${p.control === 'api' ? `<p class="agent-reasoning">API 协议 · Responses</p><p class="agent-reasoning">推理强度 · ${{ medium: '中（medium）', high: '高（high）', xhigh: '超高（xhigh）' }[NightfallAgentRequest.normalizeReasoningEffort(p.reasoningEffort)]}</p><p class="agent-reasoning">历史上下文 · 完整历史</p>` : ''}<p class="agent-voice">♫ ${esc(Voices.label(seatVoice(p, i), i))} · ${esc(Voices.styles[Voices.settings(seatVoice(p, i), i).voiceStyle].name)}</p><div class="agent-foot"><button class="avatar-edit" data-agent="${i}">✎ 形象与人格</button><button class="config-btn" data-agent="${i}">配置 Agent / 声音 →</button></div></article>`,
+        `<article class="agent-card" data-agent-card="${i}" data-connection="${connectionInfo(p).state}"><div class="agent-head"><div class="agent-avatar">${avatarHTML(p)}</div><div><h3>${Zodiac ? Zodiac.cast[i].sign + ' · ' : ''}${esc(p.name)}</h3><span class="agent-meta">${i + 1} 号位 · ${Zodiac ? Zodiac.cast[i].title : '独立人格 · 自动行动'}</span></div></div>${masked && p.control === 'api' ? '<span class="agent-status">连接状态已隐藏</span>' : connectionBadge(p)}${!masked && agentLatencies.has(p) ? '<span class="latency">最近 ' + agentLatencies.get(p) + ' ms</span>' : ''}<p class="personality-preview">${esc(p.personality)}</p><p class="agent-reasoning">幽默程度 · ${esc(HUMOR_LEVELS[p.humorLevel].label)}</p>${p.control === 'api' && p.connection === 'error' && p.connectionError ? `<p class="agent-error">${esc(p.connectionError)}${!p.key && !p.hasKey ? '；此席位未填写密钥，请补填并保存。' : ''}</p>` : ''}<div class="agent-fields"><div class="agent-field"><span>模型</span><strong>${esc(p.control === 'local' ? '规则模拟引擎' : p.model || '未填写')}</strong></div><div class="agent-field"><span>接口</span><strong>${esc(p.control === 'local' ? '无需网络' : p.endpoint || '未填写')}</strong></div></div>${p.control === 'api' ? `<p class="agent-reasoning">API 协议 · Responses</p><p class="agent-reasoning">推理强度 · ${{ medium: '中（medium）', high: '高（high）', xhigh: '超高（xhigh）' }[NightfallAgentRequest.normalizeReasoningEffort(p.reasoningEffort)]}</p><p class="agent-reasoning">历史上下文 · 完整历史</p>` : ''}<p class="agent-voice">♫ ${esc(Voices.label(seatVoice(p, i), i))} · ${esc(Voices.styles[Voices.settings(seatVoice(p, i), i).voiceStyle].name)}</p><div class="agent-foot"><button class="avatar-edit" data-agent="${i}">✎ 人格设定</button><button class="config-btn" data-agent="${i}">${Zodiac ? '编辑嘉宾' : '配置 Agent'} →</button></div></article>`,
     )
     .join('');
 }
@@ -816,6 +923,7 @@ function renderRules() {
 }
 
 function switchView(next) {
+  if (Zodiac && next !== 'agents') hostDiagnostics = false;
   if (
     typeof recordingOpenConfig === 'function' &&
     typeof activeRecording !== 'undefined' &&
@@ -833,6 +941,11 @@ function switchView(next) {
   )
     stopNarration();
   view = next;
+  if (next === 'agents') renderAgents();
+  if (next === 'library' && typeof renderLibrary === 'function') {
+    renderLibrary();
+    void refreshRecordings();
+  }
   document.querySelectorAll('.content').forEach((x) => x.classList.add('hidden'));
   $(next + 'View').classList.remove('hidden');
   document

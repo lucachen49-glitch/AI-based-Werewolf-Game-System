@@ -54,7 +54,8 @@ function renderPortraitAPIStatus(title, detail) {
   $('portraitAPIStop').disabled = voting
     ? !voting.pending
     : !agentPending || agentPending.controller.signal.aborted;
-  $('portraitAPIRetry').textContent = voting ? '重试失败投票' : '重试当前行动';
+  $('portraitAPIRetry').textContent =
+    voting && voting.batch.kind !== 'night' ? '重试失败投票' : '重试当前行动';
   $('portraitAPIRetry').hidden = !waiting || (voting ? !voting.failed.length : !apiWaiting);
   $('portraitAPIRetry').disabled = $('portraitAPIRetry').hidden;
   $('portraitAPIEdit').hidden = !waiting || (voting ? !voting.failed.length : !apiWaiting);
@@ -118,6 +119,7 @@ function portraitSeatState(p) {
   return { active, speaking, pulsing: speaking && !frozen, status };
 }
 function portraitSeatHint(p) {
+  if (globalThis.NightfallZodiac && (!p.alive || game.phase === 'ended')) return '';
   const wolf =
     game.phase === 'night' &&
     spectatorPrefs.perspective === 'god' &&
@@ -189,11 +191,16 @@ function renderPortraitCaption() {
       currentCommentary && (!currentCommentary.private || spectatorPrefs.perspective === 'god')
         ? currentCommentary
         : null;
+  const show = globalThis.NightfallZodiac;
   // A speaker is visible while awaiting the model too, before a bubble exists.
   $('portraitFrame').dataset.caption = focus !== null ? 'speaker' : 'narration';
   let label = '旁白',
     text = '';
-  if (publicSettlement()) {
+  if (show && !line && event && event === presentingEvent) {
+    text =
+      event.captionPage ||
+      (show ? NightfallObserver.commentaryPages(observerText(event))[0] : observerText(event));
+  } else if (publicSettlement()) {
     label = apiWaiting ? '结算已暂停' : '旁白';
     text = apiWaiting
       ? '结算遇到接口问题，请手动重试当前行动。'
@@ -226,15 +233,48 @@ function renderPortraitCaption() {
   } else if (game.phase === 'ended') {
     label = '终局';
     text = (game.winner ? game.winner + '阵营获胜。' : '本局没有胜方。') + '所有身份现已揭晓。';
+    if (show && game.winReason)
+      text =
+        (game.winner ? game.winner + '阵营获胜。' : '') + game.winReason + '。所有身份现已揭晓。';
   } else if (game.phase === 'lobby') {
     label = '序章';
     text = '六位来客，今夜聚首。点击开始，随机发牌。';
-    if (size === 12) text = '十二位来客，同赴长桌。点击开始，随机发牌。';
+    if (size === 12)
+      text = show
+        ? '十二星座全员到齐，身份随机分配。'
+        : '十二位来客，同赴长桌。点击开始，随机发牌。';
   } else if (event) text = observerText(event);
   else
     text = privateNight
       ? '天黑请闭眼，夜间角色正在秘密行动。'
       : phaseLabels[game.phase] + '，请留意人物发言与选择。';
+  if (show) {
+    if (!line && !presentingEvent && (focus !== null || apiWaiting || stalemateRound !== null)) {
+      text = '';
+      label = '';
+    }
+    if (line && !line.caption) text = '';
+    if (line)
+      label =
+        line.stage === 'entrance'
+          ? ''
+          : line.id + 1 + '号 ' + show.cast[line.id].sign + ' · ' + name(line.id);
+    if (
+      !line &&
+      event &&
+      !presentingEvent &&
+      game.phase !== 'lobby' &&
+      game.phase !== 'ended' &&
+      !publicSettlement()
+    ) {
+      text = '';
+      label = '';
+    }
+    const box = $('portraitCaption');
+    box.dataset.long = String(
+      Array.from(text).length > 73 ? 'long' : Array.from(text).length > 40 ? 'medium' : 'short',
+    );
+  }
   $('portraitCaptionLabel').textContent = label;
   $('portraitCaption').textContent = text;
 }
@@ -247,18 +287,23 @@ function renderPortrait() {
   frame.dataset.phase = publicSettlement() ? 'settlement' : game.phase;
   frame.dataset.winner = game.winner || '';
   frame.classList.toggle('portrait-paused', paused);
-  $('portraitTitle').textContent =
-    (typeof sessionStory !== 'undefined' && sessionStory?.title) || '血月下的长桌';
+  $('portraitTitle').textContent = globalThis.NightfallZodiac
+    ? '十二星座狼人杀'
+    : (typeof sessionStory !== 'undefined' && sessionStory?.title) || '血月下的长桌';
   $('portraitPhase').textContent =
     game.phase === 'lobby'
       ? size + ' 人局 · 等待开场'
       : '第 ' +
         game.round +
         ' 轮 · ' +
-        (phaseLabels[game.phase] || '对局中') +
-        (game.pk?.length && game.phase === 'discussion' ? ' · PK' : '');
+        (phaseLabels[publicSettlement() ? 'settlement' : game.phase] || '对局中') +
+        (game.pk?.length && game.phase === 'voting' ? ' · PK' : '');
   $('portraitPerspective').textContent =
-    spectatorPrefs.perspective === 'god' ? '上帝视角' : '普通观战';
+    spectatorPrefs.perspective === 'god'
+      ? '上帝视角'
+      : globalThis.NightfallZodiac
+        ? '猜狼视角'
+        : '普通观战';
   $('portraitAlive').textContent = game.alive().length + ' / ' + size + ' 人存活';
   // Portrait capture reads down each column in real seat order, independently of the table.
   const players = size === 12 ? [...game.players].sort((a, b) => a.id - b.id) : game.players;
@@ -268,6 +313,21 @@ function renderPortrait() {
       hint = portraitSeatHint(p),
       death = !p.alive ? eliminationInfo(p) : null;
     const connection = publicNight() ? '夜间秘密行动' : connectionInfo(profile).seatLabel;
+    if (globalThis.NightfallZodiac) {
+      const c = Zodiac.cast[p.id];
+      const face = failedPortraits.has(c.id)
+        ? c.glyph
+        : '<img src="' +
+          Zodiac.path(c.id, eyesClosed(p) ? 'closed' : 'thumb') +
+          '" data-portrait="' +
+          c.id +
+          '" alt="">';
+      const action = hint || death?.label || (state.speaking ? '发言中' : '');
+      return `<button class="portrait-seat ${p.alive ? '' : 'dead'} ${focus === p.id ? 'focused' : ''} ${seatEffectClass(p)}" data-portrait-seat="${p.id}" style="--star:${c.color}" aria-label="${p.id + 1}号 ${c.sign} ${c.nick}，查看发言记录">
+      <span class="portrait-avatar">${face}<b>${p.id + 1}</b></span><span class="portrait-seat-name">${c.sign}</span>
+      <span class="star-role">${game.phase === 'lobby' || !reveal ? c.nick : visibleRoleBadge(p, reveal)}</span>
+      ${action ? '<span class="star-action">' + esc(action) + '</span>' : ''}</button>`;
+    }
     if (size === 12) {
       const status = hint || death?.label || (state.active || state.speaking ? state.status : '');
       return (
@@ -350,7 +410,7 @@ function renderPortrait() {
       'portraitHeroArt',
       art
         ? '<img src="' +
-            esc(Manor.imagePath(art.id)) +
+            esc(globalThis.NightfallZodiac ? Zodiac.path(art.id) : Manor.imagePath(art.id)) +
             '" data-portrait="' +
             esc(art.id) +
             '" alt="' +
@@ -358,9 +418,26 @@ function renderPortrait() {
             '的立绘" draggable="false">'
         : '<div class="portrait-avatar-fallback">' + avatarHTML(profile) + '</div>',
     );
-    $('portraitHeroState').textContent = state.status;
-    $('portraitHeroName').textContent = focus + 1 + ' 号 · ' + profile.name;
-    portraitSetHTML('portraitHeroRole', visibleRoleBadge(p, reveal));
+    $('portraitHeroState').textContent = globalThis.NightfallZodiac
+      ? speechBubble?.lastWords
+        ? '出局遗言'
+        : speechBubble?.pk
+          ? 'PK 发言'
+          : state.speaking
+            ? '正在发言'
+            : Zodiac.cast[focus].title
+      : state.status;
+    $('portraitHeroName').textContent =
+      focus +
+      1 +
+      ' 号 · ' +
+      (globalThis.NightfallZodiac ? Zodiac.cast[focus].sign + ' ' + profile.name : profile.name);
+    portraitSetHTML(
+      'portraitHeroRole',
+      globalThis.NightfallZodiac && !reveal
+        ? esc(Zodiac.cast[focus].title)
+        : visibleRoleBadge(p, reveal),
+    );
   } else {
     $('portraitHero').dataset.focus = '';
     portraitSetHTML('portraitHeroArt', '');
@@ -384,7 +461,12 @@ function renderPortrait() {
         game.winner ? game.winner + '阵营胜利' : '本局没有胜方',
       ],
     };
-    const [symbol, kicker, title] = titles[game.phase] || titles.lobby;
+    if (globalThis.NightfallZodiac) {
+      titles.lobby = ['✦', 'ZODIAC SHOW', '今晚，谁最会演？'];
+      titles.night = ['☾', '星光熄灭 · 请闭眼', '夜间行动'];
+    }
+    const [symbol, kicker, title] =
+      titles[publicSettlement() ? 'settlement' : game.phase] || titles.lobby;
     $('portraitSymbol').textContent = symbol;
     $('portraitIdleKicker').textContent = kicker;
     $('portraitIdleTitle').textContent = dealState
@@ -399,8 +481,16 @@ function renderPortrait() {
       'portraitVoteSummary',
       game.phase === 'voting' && counts
         ? Object.entries(counts)
+            .sort((a, b) => b[1] - a[1])
             .filter(([, v]) => v > 0)
-            .map(([id, n]) => '<span>' + esc(+id + 1 + ' 号 · ' + n + ' 票') + '</span>')
+            .map(
+              ([id, n]) =>
+                '<span class="' +
+                (n === Math.max(...Object.values(counts)) ? 'leading' : '') +
+                '">' +
+                esc((game.pk?.includes(+id) ? 'PK ' : '') + (+id + 1) + ' 号 · ' + n + ' 票') +
+                '</span>',
+            )
             .join('')
         : '',
     );
@@ -445,7 +535,13 @@ function setPortraitMode(enabled, forConfig = false) {
   if (!enabled && $('portraitAPIDialog').open) $('portraitAPIDialog').close();
   portraitMode = !!enabled;
   document.body.classList.toggle('portrait-mode', portraitMode);
-  $('portraitBtn').textContent = portraitMode ? '▯ 返回圆桌' : '▯ 竖屏录制';
+  $('portraitBtn').textContent = portraitMode
+    ? globalThis.NightfallZodiac
+      ? '▯ 返回舞台'
+      : '▯ 返回圆桌'
+    : globalThis.NightfallZodiac
+      ? '▯ 竖屏预览'
+      : '▯ 竖屏录制';
   $('portraitBtn').setAttribute('aria-pressed', String(portraitMode));
   $('storyMoviePortrait').textContent = $('portraitBtn').textContent;
   $('storyMoviePortrait').setAttribute('aria-pressed', String(portraitMode));
@@ -463,7 +559,10 @@ function setPortraitMode(enabled, forConfig = false) {
       portraitMove(movie, portraitPortals.movieParent);
       portraitMove(portraitPortals.controls, portraitPortals.shell);
     }
-    $('portraitMovieTools').classList.toggle('hidden', !portraitMode || !storyIntroActive());
+    $('portraitMovieTools').classList.toggle(
+      'hidden',
+      !portraitMode || typeof storyIntroActive !== 'function' || !storyIntroActive(),
+    );
   }
   wakePresentation();
   renderPlayers();

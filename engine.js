@@ -60,6 +60,7 @@
       this.phase = 'lobby';
       this.round = 0;
       this.winner = null;
+      this.winReason = '';
       this.noEliminationRounds = 0;
       this.roundStartAlive = this.size;
       this.settlementDestination = null;
@@ -154,8 +155,14 @@
       const wolves = this.alive().filter((p) => p.role === '狼人').length;
       const gods = this.alive().filter((p) => GOD_ROLES.has(p.role)).length;
       const villagers = this.alive().filter((p) => p.role === '平民').length;
-      if (wolves === 0) this.winner = '好人';
-      else if (gods === 0 || villagers === 0) this.winner = '狼人';
+      if (wolves === 0) {
+        this.winner = '好人';
+        this.winReason = !gods || !villagers ? '双方同时达成条件，好人优先' : '狼人全部出局';
+      } else if (gods === 0 || villagers === 0) {
+        this.winner = '狼人';
+        this.winReason =
+          !gods && !villagers ? '神职、平民全部出局' : !gods ? '屠神成功' : '屠民成功';
+      }
       if (this.winner) {
         this.phase = 'ended';
         this.event(`${this.winner}阵营获胜。`);
@@ -413,6 +420,7 @@
     endWithoutWinner() {
       if (this.phase !== 'night') throw Error('当前无法结束未决对局');
       this.phase = 'ended';
+      this.winReason = '僵持结束，无胜方';
       this.event('主持人结束了僵持对局，本局没有胜方。', false, 'no-winner');
     }
     #finishDeaths(destination) {

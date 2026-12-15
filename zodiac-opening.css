@@ -1,0 +1,148 @@
+.zodiac #sceneEffect[data-effect='zodiac-opening'] {
+  inset: 0;
+  opacity: var(--z-fade, 0);
+  container-type: size;
+  z-index: 14;
+  isolation: isolate;
+}
+.z-sky,
+.z-dust {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.z-sky {
+  background:
+    radial-gradient(ellipse 35% 55% at 50% 50%, #07091a 5%, #110f29c4 70%, transparent),
+    radial-gradient(ellipse 40% 70% at 20% 74%, #7042cc50, transparent 83%),
+    radial-gradient(ellipse 46% 66% at 85% 18%, #734bcc5c, transparent 75%),
+    linear-gradient(154deg, #03051bf7, #101641d4 44%, #171032db 60%, #04051af7),
+    url('assets/zodiac/stage.webp') center 44% / cover;
+}
+.orrery,
+.z-card,
+.z-verdict {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+.orrery {
+  width: min(98cqw, 98cqh);
+  overflow: visible;
+  background: radial-gradient(circle, #ffb64264, #ffd27523 30%, transparent 70%);
+}
+.z-sign {
+  text-shadow: 0 0 11px #ffb128;
+}
+.z-card {
+  aspect-ratio: 0.73;
+  container-type: inline-size;
+  perspective: 580px;
+}
+.z-hinge {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+}
+.z-back,
+.z-front {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 7cqw;
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at 50% 45%, #64417b7a, transparent 57%),
+    linear-gradient(135deg, #343357, #0e1128 43%, #201a36);
+  backface-visibility: hidden;
+  border: 1.5px solid #ffe09b;
+  outline: 1px solid #ddb369b8;
+  outline-offset: -6cqw;
+  border-radius: 10cqw;
+  color: #ffe7aa;
+  box-shadow:
+    0 0 18px #ffd79857,
+    0 6px 20px #050320bb;
+  font:
+    600 20cqw/1.15 'Microsoft YaHei',
+    sans-serif;
+  text-shadow: 0 0 12px #ffaa2975;
+}
+.z-back i,
+.z-front b {
+  display: grid;
+  place-items: center;
+  font:
+    normal 39cqw/1 'Segoe UI Symbol',
+    serif;
+  width: 64cqw;
+  height: 64cqw;
+  border: 1px solid #e6be79;
+  border-radius: 50%;
+  background: radial-gradient(circle, #573963, #171330);
+  box-shadow:
+    0 0 0 3cqw #131027,
+    0 0 0 4cqw #efc0766b;
+}
+.z-back small,
+.z-front small {
+  font-size: 19cqw;
+}
+.z-front {
+  transform: rotateY(180deg);
+}
+.z-front .reveal-identity {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7cqw;
+  --reveal-icon-size: 39cqw;
+  --reveal-name-size: 22cqw;
+}
+.z-front .role-wolf {
+  color: #ff8986;
+}
+.z-front .role-seer {
+  color: #9ed9ff;
+}
+.z-front .role-witch {
+  color: #e1abff;
+}
+.z-front .role-guard {
+  color: #86ffdd;
+}
+.z-front .role-hunter {
+  color: #ffb577;
+}
+.z-verdict {
+  white-space: nowrap;
+  letter-spacing: 0.18em;
+  padding: 0.32em 1.5em;
+  color: #ffe3a2;
+  background: linear-gradient(90deg, transparent, #0e0b21 16% 84%, transparent);
+  border-block: 1px solid #d7b670;
+  font:
+    600 min(5cqw, 5cqh)/1.2 'Microsoft YaHei',
+    sans-serif;
+}
+.zodiac #portraitFrame .z-verdict {
+  top: 71%;
+}
+.zodiac
+  #tableStage:has([data-effect='zodiac-opening']:not(.hidden))
+  :is(
+    #portraitIdle,
+    .stage-mid,
+    .portrait-subtitles,
+    .z-state,
+    .z-name,
+    .star-role,
+    .portrait-seat-name,
+    #portraitPhase
+  ) {
+  visibility: hidden;
+}

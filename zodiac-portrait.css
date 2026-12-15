@@ -1,0 +1,546 @@
+.zodiac.portrait-mode :is(.app-shell, .workspace, #tableView, .table-panel) {
+  background: #090d20 !important;
+}
+.zodiac.portrait-mode .portrait-api-bar {
+  color: #c4c8f1;
+  border-radius: 7px;
+  background: #191f39;
+}
+.zodiac.portrait-mode #tableView .panel-head {
+  padding: 3px 8px;
+}
+.zodiac.portrait-mode .heading-actions :is(button, .recording-toggle) {
+  min-height: 28px;
+  padding: 5px 9px;
+  font-size: 12px;
+}
+.zodiac #portraitFrame {
+  background: #10132d;
+  box-shadow:
+    0 0 0 2px #615b9e,
+    0 15px 48px #020518e6;
+  color: #fff;
+  grid-template-columns: 20% minmax(0, 1fr) 20%;
+}
+.zodiac #portraitFrame {
+  grid-template-rows:
+    calc(24 * var(--portrait-unit)) minmax(0, 1fr) calc(26 * var(--portrait-unit))
+    calc(4 * var(--portrait-unit));
+  padding: calc(4 * var(--portrait-unit)) calc(3 * var(--portrait-unit))
+    calc(5 * var(--portrait-unit));
+  gap: var(--portrait-unit);
+}
+#portraitFrame .portrait-backdrop {
+  filter: brightness(0.75) saturate(1.1);
+}
+#portraitFrame[data-phase='night'] .portrait-backdrop {
+  filter: brightness(0.42);
+}
+#portraitFrame .portrait-vignette {
+  background: linear-gradient(#080c23db 0, #080c2360 34%, #080b2244 55%, #0b1029f2 85% 100%);
+}
+#portraitFrame .portrait-heading {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  align-content: center;
+  gap: 1cqw 3cqw;
+}
+#portraitFrame .portrait-eyebrow {
+  color: #a7defc;
+  font: 700 2.2cqw/1.2 Arial;
+  letter-spacing: 0.28em;
+}
+#portraitTitle {
+  font:
+    900 6.6cqw/1.3 'Microsoft YaHei',
+    sans-serif;
+  letter-spacing: 0.11em;
+  color: white;
+  width: 100%;
+  margin: 0.4cqw 0;
+}
+#portraitPhase,
+#portraitPerspective {
+  color: #e5dcff;
+  font-size: 3cqw;
+  margin: 0;
+  line-height: 1.35;
+}
+#portraitPerspective {
+  font-size: 2.65cqw;
+  border-color: #a69ae4;
+  background: #211f49;
+}
+#portraitFrame .portrait-seats {
+  margin: 0;
+  align-items: center;
+  justify-items: center;
+}
+#portraitFrame .portrait-seat {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  gap: 0.18cqw;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+}
+#portraitFrame .portrait-avatar {
+  position: relative;
+  display: block;
+  width: 11.8cqw;
+  height: 11.8cqw;
+  max-height: none;
+  border: 0.44cqw solid var(--star);
+  border-radius: 3cqw;
+  overflow: visible;
+  background: #191f44;
+  box-shadow: 0 1cqw 2cqw #090c25c7;
+}
+#portraitFrame .portrait-avatar img {
+  position: absolute;
+  inset: 0;
+  border-radius: 2.55cqw;
+  object-fit: cover;
+  width: 100%;
+  height: 100%;
+  object-position: 50% 15%;
+  transform: none;
+  filter: none;
+}
+#portraitFrame .portrait-avatar b {
+  position: absolute;
+  inset: auto auto -0.25cqw -2.2cqw;
+  z-index: 5;
+  background: #161939;
+  border: 0.28cqw solid var(--star);
+  min-width: 5cqw;
+  height: 4.7cqw;
+  padding: 0 0.6cqw;
+  border-radius: 1.6cqw;
+  line-height: 4.2cqw;
+  font-size: 3.3cqw;
+  color: white;
+}
+#portraitFrame .portrait-seat-name {
+  display: block;
+  color: white;
+  font-size: 3.05cqw;
+  font-weight: 800;
+  line-height: 1.1;
+  flex: none;
+  margin: 0;
+  max-width: none;
+}
+#portraitFrame .star-role,
+#portraitFrame .star-role .player-role {
+  display: block;
+  line-height: 1.15;
+  font-size: 2.5cqw;
+  color: #cecfee;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  white-space: nowrap;
+  background: none;
+}
+#portraitFrame .star-role .player-role > span {
+  display: none;
+}
+#portraitFrame .star-role .role-wolf {
+  color: #ff98ae;
+  font-weight: 900;
+}
+#portraitFrame .star-action {
+  position: absolute;
+  top: 2%;
+  font-weight: bold;
+  font-size: 2.7cqw;
+  line-height: 1.45;
+  white-space: nowrap;
+  padding: 0 0.85cqw;
+  border-radius: 0.8cqw;
+  background: #121427ec;
+  color: #ffdb77;
+  z-index: 4;
+}
+#portraitFrame .portrait-seat.focused .portrait-avatar,
+#portraitFrame .winner-seat .portrait-avatar {
+  box-shadow:
+    0 0 0 0.7cqw #ffe4a3,
+    0 0 6cqw #ffd876;
+}
+#portraitFrame .portrait-seat.dead .portrait-avatar {
+  filter: grayscale(1) brightness(0.65);
+}
+#portraitFrame .portrait-seat.dead.winner-seat .portrait-avatar {
+  filter: grayscale(0.3);
+}
+#portraitFrame .portrait-seat:has(.star-action) .portrait-avatar b {
+  bottom: -0.35cqw;
+}
+#portraitFrame .portrait-hero {
+  align-self: center;
+  gap: 2cqw;
+  align-items: center;
+}
+#portraitFrame .portrait-hero-art {
+  border-radius: 5cqw;
+  border: 0.55cqw solid #f0deff;
+  flex: none;
+  width: 96%;
+  aspect-ratio: 3/4;
+  mask-image: none;
+  box-shadow: 0 3cqw 10cqw #040723d4;
+  margin: 0;
+}
+#portraitFrame .portrait-hero-art > img {
+  width: 100%;
+  height: 100%;
+  inset: 0;
+  object-fit: cover;
+  filter: none;
+}
+#portraitFrame .portrait-hero-label {
+  background: none;
+}
+#portraitHeroState {
+  color: var(--gold);
+  font-size: 3.1cqw;
+}
+#portraitHeroName {
+  font:
+    900 4.4cqw/1.55 'Microsoft YaHei',
+    sans-serif;
+  color: white;
+  margin: 0.7cqw 0;
+}
+#portraitHeroRole .player-role {
+  font-size: 3cqw;
+  background: #141a3b;
+  border: 1px solid #6f6db2;
+  padding: 0.5cqw 2cqw;
+}
+#portraitFrame .portrait-idle {
+  align-self: center;
+  justify-content: center;
+  gap: 2.5cqw;
+  min-height: auto;
+  max-height: 100%;
+}
+#portraitFrame .portrait-phase-symbol {
+  font-size: 13cqw;
+  color: #ffdda0;
+  line-height: 1.2;
+}
+#portraitFrame .portrait-idle h3 {
+  font:
+    900 4.9cqw/1.5 'Microsoft YaHei',
+    sans-serif;
+  color: white;
+  text-shadow: 0 1cqw 3cqw #000;
+}
+#portraitFrame #portraitVoteSummary {
+  font-size: 3.1cqw;
+  gap: 1.1cqw;
+}
+#portraitVoteSummary span {
+  background: #19153ce8;
+  border: 1px solid #736bac;
+  border-radius: 1cqw;
+}
+#portraitFrame .portrait-subtitles {
+  align-self: stretch;
+  grid-row: 3;
+  grid-column: 1/-1;
+  height: auto;
+  max-height: none;
+  position: relative;
+  margin: 0 1cqw;
+  padding: 2cqw 2.5cqw;
+  justify-content: flex-start;
+  background: #121936f2;
+  border: 1px solid #5b5893;
+  border-radius: 3cqw;
+}
+#portraitFrame .portrait-subtitles > span {
+  font:
+    700 3cqw/1.4 'Microsoft YaHei',
+    sans-serif;
+  letter-spacing: 0.05em;
+  color: #acbafc;
+  min-height: 4.2cqw;
+}
+#portraitFrame .portrait-subtitles p {
+  color: white;
+  font:
+    700 4.85cqw/1.5 'Microsoft YaHei',
+    sans-serif;
+  margin: 1.1cqw 0 0;
+  width: 100%;
+  overflow: hidden;
+  white-space: pre-wrap;
+  letter-spacing: 0;
+}
+#portraitFrame[data-caption='narration'] .portrait-subtitles p {
+  font-size: 4cqw;
+  line-height: 1.45;
+}
+#portraitFrame[data-caption='narration'] .portrait-subtitles p[data-long='medium'] {
+  font-size: 3.28cqw;
+  line-height: 1.4;
+}
+#portraitFrame[data-caption='narration'] .portrait-subtitles p[data-long='long'] {
+  font-size: 2.85cqw;
+  line-height: 1.3;
+}
+#portraitFrame .portrait-footer {
+  color: #acb7dc;
+  margin: 0 3cqw;
+  font-size: 2.6cqw;
+}
+.zodiac .scene-effect .scene-banner,
+.zodiac .scene-effect .event-card {
+  background: #121938ed;
+  border-color: #ada0ff;
+}
+@media (max-width: 1100px) {
+  .zodiac:not(.watch-mode):not(.portrait-mode) .sidebar {
+    gap: 15px;
+  }
+  .zodiac .side-nav .nav-item {
+    padding: 0 10px;
+  }
+  .zodiac .heading-actions :is(button, .recording-toggle) {
+    font-size: 12px;
+    padding: 7px 9px;
+    min-height: 35px;
+  }
+  .zodiac .heading-actions {
+    max-width: 64%;
+  }
+  .zodiac:not(.watch-mode):not(.portrait-mode) .game-layout {
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: clamp(410px, 47vw, 510px) 285px;
+    height: auto;
+  }
+  .zodiac:not(.watch-mode):not(.portrait-mode) .table-panel {
+    grid-area: 1/1/2/3;
+  }
+  .zodiac:not(.watch-mode):not(.portrait-mode) #observerRail {
+    grid-area: 2/1;
+  }
+  .zodiac:not(.watch-mode):not(.portrait-mode) #spectatorRail {
+    grid-area: 2/2;
+  }
+  .zodiac.rail-collapsed:not(.watch-mode):not(.portrait-mode) .game-layout {
+    height: auto;
+    grid-template-rows: clamp(410px, 47vw, 510px);
+    grid-template-columns: 1fr 1fr;
+  }
+  .zodiac .mobile-record-toggle {
+    display: none !important;
+  }
+}
+@media (max-width: 800px) {
+  .zodiac:not(.watch-mode):not(.portrait-mode) .sidebar {
+    height: auto;
+    max-height: none;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    padding: 12px 3%;
+    gap: 10px;
+  }
+  .zodiac .sidebar .side-nav {
+    order: 3;
+    flex-basis: 100%;
+    justify-content: space-between;
+  }
+  .zodiac .sidebar .side-nav .nav-item {
+    display: flex;
+    justify-content: center;
+    flex: 1;
+    height: 34px;
+    font-size: 12px;
+    padding: 0 6px;
+  }
+  .zodiac .sidebar .nav-item span {
+    display: none;
+  }
+  .zodiac:not(.watch-mode):not(.portrait-mode) .page-heading {
+    display: block;
+    padding: 8px 0 0;
+  }
+  .zodiac .page-heading .heading-actions {
+    max-width: none;
+    margin-top: 12px;
+    justify-content: flex-start;
+    gap: 5px;
+  }
+  .zodiac:not(.watch-mode):not(.portrait-mode) #tableView {
+    gap: 10px;
+  }
+  .zodiac:not(.watch-mode):not(.portrait-mode) .spectator-toolbar {
+    gap: 7px;
+  }
+  .zodiac:not(.portrait-mode) .effects-volume,
+  .zodiac:not(.portrait-mode) .music-volume,
+  .zodiac:not(.portrait-mode) .page-heading .kicker,
+  .zodiac:not(.portrait-mode) .table-panel .panel-kicker {
+    display: none;
+  }
+  .zodiac .spectator-toolbar button {
+    padding: 6px;
+    font-size: 11px;
+  }
+  .zodiac .spectator-toolbar label,
+  .zodiac .spectator-toolbar select {
+    font-size: 11px;
+  }
+  .zodiac .recording-links {
+    flex-wrap: wrap;
+  }
+  .zodiac .recording-links .recording-panel {
+    flex-basis: 100%;
+  }
+  .zodiac:not(.watch-mode):not(.portrait-mode) .table-panel > .panel-head {
+    padding: 6px 10px;
+  }
+}
+@media (max-width: 680px) {
+  .zodiac:not(.watch-mode):not(.portrait-mode) .game-layout,
+  .zodiac.rail-collapsed:not(.watch-mode):not(.portrait-mode) .game-layout {
+    grid-template-columns: 100%;
+    grid-template-rows: clamp(575px, 147vw, 790px);
+    height: auto;
+    grid-auto-rows: 245px;
+  }
+  .zodiac:not(.watch-mode):not(.portrait-mode) .table-panel {
+    grid-area: 1/1;
+  }
+  .zodiac:not(.watch-mode):not(.portrait-mode) #observerRail {
+    grid-area: 2/1;
+  }
+  .zodiac:not(.watch-mode):not(.portrait-mode) #spectatorRail {
+    grid-area: 3/1;
+  }
+  .zodiac #playersGrid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-rows: repeat(2, 1fr) 7% repeat(2, 1fr);
+    gap: 1.8cqw;
+    inset: 2.5cqw;
+  }
+  .zodiac .star-player {
+    grid-column: auto;
+    grid-row: auto;
+    max-width: none;
+  }
+  .zodiac #playersGrid:before {
+    content: '';
+    display: block;
+    grid-area: 3/1/4/4;
+  }
+  .zodiac .stage-mid {
+    inset: 46.5% 1%;
+    gap: 1.5cqw;
+    font-size: 9px;
+  }
+  .zodiac .stage-mid b {
+    font-size: 12px;
+  }
+  .zodiac .z-name {
+    font-size: clamp(14px, 3.8cqw, 20px);
+    gap: 4px;
+  }
+  .zodiac .z-state {
+    font-size: 11px;
+    letter-spacing: 0;
+  }
+  .zodiac #speechBubble {
+    min-width: 85%;
+    padding: 6px 10px;
+  }
+  .zodiac .agent-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .zodiac .table-tools {
+    gap: 4px;
+  }
+  .zodiac #tableView .heading-actions #portraitBtn {
+    display: inline-flex;
+  }
+  .zodiac:not(.portrait-mode, .watch-mode) #tableView .page-heading .heading-actions {
+    margin-top: 7px;
+  }
+  .zodiac:not(.portrait-mode, .watch-mode) #tableView .spectator-toolbar {
+    justify-content: space-between;
+    gap: 4px;
+  }
+  .zodiac:not(.portrait-mode, .watch-mode) #tableView .spectator-toolbar label {
+    gap: 3px;
+  }
+  .zodiac:not(.portrait-mode, .watch-mode) #tableView .spectator-toolbar #railToggle {
+    margin: 0;
+    padding: 5px;
+  }
+  .zodiac #tableView .page-heading button:disabled#pauseBtn {
+    display: none;
+  }
+  .zodiac .stage-mid > span:last-child {
+    display: none;
+  }
+  .zodiac .sidebar .brand {
+    padding-top: 3px;
+  }
+  .zodiac .z-state .player-role > span {
+    display: none;
+  }
+  .zodiac #tableView .spectator-toolbar :is(#musicBtn, #effectsBtn) {
+    font-size: 10px;
+    padding: 6px 4px;
+  }
+  .zodiac :is(.table-tools, .speed-control) {
+    font-size: 10px;
+  }
+  .zodiac .heading-actions #startBtn {
+    font-size: 14px;
+    padding-inline: 16px;
+    flex: 1;
+  }
+  .zodiac:not(.watch-mode):not(.portrait-mode) .heading-actions .recording-toggle {
+    margin-left: 2px;
+    flex-basis: 33%;
+    order: 2;
+  }
+  .zodiac:not(.watch-mode):not(.portrait-mode) .heading-actions #startBtn {
+    order: 3;
+  }
+  .zodiac:not(.watch-mode):not(.portrait-mode) .heading-actions .watch-control,
+  .zodiac:not(.watch-mode):not(.portrait-mode) .heading-actions #portraitBtn {
+    flex: 1;
+    justify-content: center;
+  }
+  .zodiac .app-shell .sidebar .brand {
+    padding: 0;
+  }
+  .zodiac:not(.watch-mode):not(.portrait-mode) .sidebar {
+    padding: 9px 3%;
+    gap: 6px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .zodiac .star-player,
+  .zodiac #tableScene .manor-room-art {
+    transition: none;
+  }
+}

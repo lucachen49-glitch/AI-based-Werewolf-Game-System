@@ -18,7 +18,7 @@ const { randomUUID } = require('node:crypto');
 const { requestAgent, requestAgentWithRetry } = require('./agent-transport.cjs');
 const { createAgentLogger, safeEntry, safeGameSnapshot } = require('./agent-log.cjs');
 const { assertSameOrigin, assertJSON } = require('./request-guard.cjs');
-const { createCredentialResolver } = require('./credential-resolver.cjs');
+const { createCredentialResolver, savedAgentEndpoint } = require('./credential-resolver.cjs');
 const base = __dirname;
 const { allowed, types } = require('./static-manifest.cjs');
 const { sendFile } = require('./file-response.cjs');
@@ -196,17 +196,14 @@ function validateChat(body) {
     body.reasoningEffort !== undefined &&
     !AgentRequest.SUPPORTED_REASONING_EFFORTS.includes(body.reasoningEffort)
   ) {
-    throw new ApiError(400, 'INVALID_REASONING_EFFORT', '推理强度请使用 high 或 xhigh。');
+    throw new ApiError(400, 'INVALID_REASONING_EFFORT', '推理强度请使用 medium、high 或 xhigh。');
   }
   if (
     body.maxTokens !== undefined &&
-    ![350, 4000, Limits.AGENT_OUTPUT_MAX_TOKENS].includes(body.maxTokens)
+    ![350, 4000, Limits.AGENT_OUTPUT_MAX_TOKENS].includes(body.maxTokens) &&
+    body.maxTokens !== Limits.ZODIAC_BUDGET[body.action?.task]
   ) {
-    throw new ApiError(
-      400,
-      'INVALID_MAX_TOKENS',
-      'Agent 输出预算为 25000 tokens，兼容旧页面的 350 或 4000 设置。',
-    );
+    throw new ApiError(400, 'INVALID_MAX_TOKENS', '请使用与当前行动匹配的输出预算。');
   }
   if (
     body.apiKey !== undefined &&
@@ -311,6 +308,7 @@ function upstreamError(status, data, reasoningEffort) {
 function upstreamNetworkError(error) {
   const code = error?.cause?.code || error?.code;
   if (code === 'UPSTREAM_PRIVATE_ADDRESS') return new ApiError(400, code, error.message);
+  if (code === 'ETIMEDOUT') return new ApiError(504, 'UPSTREAM_TIMEOUT', '连接模型接口超时，请检查网络后重试');
   if (['ERR_UPSTREAM_REDIRECT', 'ERR_AGENT_REDIRECT', 'ERR_UPSTREAM_UPGRADE'].includes(code))
     return new ApiError(502, code, '上游接口返回了不允许的重定向或协议切换，请检查接口地址。');
   if (code === 'EACCES' || code === 'EPERM')
@@ -509,7 +507,10 @@ async function executeChat(body, options, controller, onRequest = () => {}) {
       messages: body.messages,
       reasoning_effort: gameAction ? body.reasoningEffort : null,
       max_tokens: gameAction
-        ? Limits.ACTION_OUTPUT_MAX_TOKENS
+        ? body.maxTokens === Limits.ZODIAC_BUDGET[body.action?.task] &&
+          Number.isInteger(body.maxTokens)
+          ? body.maxTokens
+          : Limits.ACTION_OUTPUT_MAX_TOKENS
         : Limits.CONNECTION_TEST_OUTPUT_MAX_TOKENS,
       actionTask: gameAction ? body.action?.task : undefined,
       actionRole: gameAction ? body.action?.role : undefined,
@@ -533,6 +534,7 @@ async function executeChat(body, options, controller, onRequest = () => {}) {
     failurePhase = 'awaiting_upstream_headers';
     const sendRequest = () =>
       (gameAction ? options.gameFetchImpl : options.connectionFetchImpl)(endpoint, {
+        allowAgentFakeIp: body[savedAgentEndpoint] === true,
         method: 'POST',
         redirect: 'error',
         signal: controller.signal,
@@ -1276,7 +1278,7 @@ function createServer({
 if (require.main === module) {
   const port = Number(process.env.PORT || 4173);
   createServer().listen(port, '127.0.0.1', () =>
-    console.log(`夜幕之下已就绪：http://127.0.0.1:${port}`),
+    console.log(`十二星座狼人杀已就绪：http://127.0.0.1:${port}`),
   );
 }
 module.exports = { createServer, normalizeEndpoint };

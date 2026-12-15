@@ -1,5 +1,40 @@
 'use strict';
 
+function actionBudget(task) {
+  return (
+    (Zodiac && Limits.ZODIAC_BUDGET?.[task]) ||
+    (task === 'speech' ? Limits.SPEECH_OUTPUT_MAX_TOKENS : Limits.ACTION_OUTPUT_MAX_TOKENS)
+  );
+}
+function trackAgentRequest(attempt, usage) {
+  if (!Zodiac || attempt.gameId !== gameId || !attempt.sent) return;
+  const { requestId, startedAt, endedAt, retry, inputTokens } = attempt;
+  // Keep only counters, never retain the request controller or speech content in the review.
+  agentUsage.set(requestId, {
+    startedAt,
+    endedAt,
+    retry,
+    inputTokens,
+    totalTokens: usage?.total_tokens ?? agentUsage.get(requestId)?.totalTokens,
+  });
+  if (attempt.endedAt)
+    agentLatencies.set(profiles[attempt.id], Math.max(0, attempt.endedAt - attempt.startedAt));
+}
+function usageSummary() {
+  const rows = [...agentUsage.values()];
+  const measured = rows.filter((x) => Number.isFinite(x.totalTokens));
+  return {
+    requests: rows.length,
+    retries: rows.filter((x) => x.retry).length,
+    elapsedMs: rows.reduce((s, x) => s + Math.max(0, (x.endedAt || Date.now()) - x.startedAt), 0),
+    reportedRequests: measured.length,
+    reportedTokens: measured.reduce((s, x) => s + x.totalTokens, 0),
+    estimatedInput: rows
+      .filter((x) => !Number.isFinite(x.totalTokens))
+      .reduce((s, x) => s + (x.inputTokens || 0), 0),
+  };
+}
+
 function inputTokenNote(attempt) {
   const n = attempt?.inputTokens ?? attempt?.attempt?.inputTokens;
   return Number.isFinite(n) ? ' 预计输入约 ' + n + ' tokens。' : '';
@@ -30,6 +65,7 @@ async function waitForTurn(token, delay = turnDelay) {
 function togglePause() {
   if (!busy || speechFailure || apiWaiting || voteBatch?.errorPause) return;
   paused = !paused;
+  if (typeof recordingSetPauseReason === 'function') recordingSetPauseReason('game', paused);
   if (!paused) stalemateRound = null;
   if (typeof storyIntroActive === 'function' && storyIntroActive()) {
     if (paused) storyPlayer.pause();
@@ -121,9 +157,12 @@ function reset(nextSize = size) {
   actionText = '';
   runError = '';
   autoTask = null;
-  size = nextSize;
+  size = Zodiac ? 12 : nextSize;
   ruleSize = size;
   gameId = newGameId();
+  agentUsage = new Map();
+  hostDiagnostics = false;
+  recordTab = 'speeches';
   game = new Nightfall.Game(size);
   logCursor = 0;
   feed = [];
@@ -145,6 +184,7 @@ async function start() {
   }
   if (game.phase === 'ended' || runError) reset();
   if (game.phase !== 'lobby') return;
+  if (Zodiac) stopNarration();
   if (typeof prepareRecording === 'function' && !(await prepareRecording(epoch))) return;
   stopNarration();
   effects?.unlock();
@@ -157,10 +197,11 @@ async function start() {
   const token = epoch;
   autoTask = (async () => {
     try {
-      if (typeof prepareStory === 'function') {
+      if (!Zodiac && typeof prepareStory === 'function') {
         if (!(await prepareStory(token)) || token !== epoch) return;
       }
       music?.pause(false);
+      scoreEvent('opening');
       music?.start();
       if (!(await animateDeal(token)) || token !== epoch) return;
       game.start();
@@ -176,13 +217,16 @@ async function start() {
             size +
             '位来客已经入席。公开人物资料已冻结，狼人杀身份由刚才的随机发牌决定。',
         });
-      addObserver({
-        kind: 'start',
-        round: 1,
-        publicText: '随机发牌完成，本局开始。玩家将先进行夜间行动，再进入白天讨论和投票。',
-        godText:
-          '随机发牌完成，本局开始。你正在上帝视角观战，可以查看全部身份和已经确认的夜间行动。',
-      });
+      addObserver(
+        {
+          kind: 'start',
+          round: 1,
+          publicText: '随机发牌完成，本局开始。玩家将先进行夜间行动，再进入白天讨论和投票。',
+          godText:
+            '随机发牌完成，本局开始。你正在上帝视角观战，可以查看全部身份和已经确认的夜间行动。',
+        },
+        !Zodiac,
+      );
       syncLogs();
       renderAll();
       await runGame(token);
@@ -240,6 +284,7 @@ async function runGame(token) {
       if (game.phase === 'night') await runNight(token);
       else if (game.phase === 'lastWords') {
         const first = game.lastWordsQueue[0];
+        scoreEvent('last-words');
         if (effects?.play('last-words', token + ':last-words:' + game.round + ':' + first)) {
           if (!(await presentationWait(220, token))) return;
         }
@@ -339,6 +384,16 @@ function localDecision(id, task, extra = {}) {
       poison: null,
     };
   if (task === 'speech') {
+    if (Zodiac)
+      return {
+        speech: Zodiac.local(
+          id,
+          buildAgentContext(id, 'speech'),
+          target,
+          knownWolf,
+          profiles[id].humorLevel,
+        ),
+      };
     const recent = game.speeches.at(-1);
     const suspicion = target !== null ? `${target + 1} 号` : '目前的票型';
     const styles = [
@@ -401,6 +456,7 @@ async function apiCall(
     if (attempt) {
       attempt.sent = true;
       attempt.inputTokens = NightfallAgentRequest.estimateInputTokens(messages);
+      trackAgentRequest(attempt);
       renderAction();
     }
     const res = await fetch('/api/chat', {
@@ -443,6 +499,7 @@ async function apiCall(
     });
     if (attempt) attempt.httpStatus = res.status;
     const data = await res.json().catch(() => null);
+    if (attempt) trackAgentRequest(attempt, data?.usage);
     if (controller.signal.aborted) throw Object.assign(Error('已取消等待'), { name: 'AbortError' });
     if (!res.ok) {
       if (data?.error?.message)
@@ -681,6 +738,7 @@ function showAgentAttempt(attempt) {
 }
 
 function endAgentAttempt(attempt) {
+  trackAgentRequest(attempt);
   clearTimeout(attempt.timer);
   if (agentPending === attempt) agentPending = null;
   if (activeRequest === attempt.controller) activeRequest = null;
@@ -704,7 +762,8 @@ async function agentStoryContext(id, signal) {
 
 async function decision(id, task, extra = {}, preparation = null) {
   const turnEpoch = epoch;
-  let retrying = false;
+  let retrying = false,
+    previousFailure = false;
   while (turnEpoch === epoch) {
     if (!retrying && !(await waitForTurn(turnEpoch, 0))) return {};
     retrying = false;
@@ -741,10 +800,11 @@ async function decision(id, task, extra = {}, preparation = null) {
         renderAction();
         return localStoryDecision(id, task, extra);
       }
-      outcome = await requestAgentDecision(id, task, extra, turnEpoch);
+      outcome = await requestAgentDecision(id, task, extra, turnEpoch, null, previousFailure);
     }
     if (turnEpoch !== epoch || outcome.cancelled) return {};
     if (outcome.error) {
+      previousFailure = true;
       if (!(await pauseAgentAction(id, task, outcome.error, outcome.attempt, turnEpoch))) return {};
       retrying = true;
       continue;
@@ -762,6 +822,13 @@ function buildAgentContext(id, task, extra = {}, state = game) {
     id,
     profiles.map((p, i) => name(i)),
   );
+  if (Zodiac) {
+    context.players.forEach((p, i) => {
+      p.sign = Zodiac.cast[i].sign;
+    });
+    if (task === 'speech') context.discussionFocus = Zodiac.focus(context);
+    if (task === 'speech' || task === 'vote') context.stanceHistory = Zodiac.stanceHistory(context);
+  }
   if (task === 'speech') {
     context.selfVoteHistory = state.voteHistory.flatMap(({ round, stage, ballots }) => {
       const ballot = ballots.find(({ seat }) => seat === id + 1);
@@ -850,6 +917,7 @@ function agentPersonalityPrompt(id, profile, context) {
   const humor = HUMOR_LEVELS[settings.humorLevel];
   const playerName = context.story?.self?.name || profile.name;
   return (
+    (Zodiac ? '你的星座是' + Zodiac.cast[id].sign + '。星座不代表游戏身份。' : '') +
     `你的姓名：${playerName}。人物性格：${settings.personality}。` +
     '幽默程度共5档，编号为0—4，数字越大，玩笑频率和夸张程度越高。' +
     HUMOR_LEVELS.map((level, index) => `${index}档（${level.label}）${level.description}`).join(
@@ -869,6 +937,12 @@ function agentStoryUsage() {
 
 function agentMessages(id, profile, task, context, correction = '') {
   const role = game.players[id].role;
+  const persona = Zodiac
+    ? (task === 'speech'
+        ? agentPersonalityPrompt(id, profile, context)
+        : '你是' + context.seat + '号' + context.name + '。') +
+      Zodiac.strategy(Zodiac.cast[id], context, task)
+    : agentPersonalityPrompt(id, profile, context);
   const voteRecord =
     task === 'speech' || task === 'vote' || task === 'hunter'
       ? '核对公开票型时以 context.voteHistory 为准。round 是对局轮次，stage 区分 initial 首投与 pk 复投。ballots 中 seat 是投票座号，target 是投向的座号。eligible 为 false 表示无投票资格，为 true 且 target 是 null 表示弃票。result 为 pk 表示进入复投，候选人见 pkCandidates；为 exile 表示放逐，座号见 eliminated；为 no-exile 表示无人放逐。玩家发言和遗言中的复述可能有误。'
@@ -897,7 +971,10 @@ function agentMessages(id, profile, task, context, correction = '') {
         (role === '女巫'
           ? '回忆自己的用药时，以 context.potionHistory 和 context.potions 为准。potionHistory 中的 round 是用药夜次，type 中 save 表示用了解药、poison 表示用了毒药，target 是用药对象的座位号。这些是你的私有信息，由你决定公开多少。'
           : '') +
-        '像真人朋友坐在桌边玩狼人杀，用自然口语和适度停顿表达怀疑、自信或紧张，避免报告腔、重复模板、括号动作或朗读标签。平常控制在 300—500 字左右，需要解释复杂推理时可以展开，最多 1400 个 Unicode 字符。' +
+        (Zodiac
+          ? Zodiac.prompt(Zodiac.cast[id], context) +
+            'discussionFocus中的数字是公开发言sequence，分别标记自己旧发言、提到自己的发言和近期发言。'
+          : '像真人朋友坐在桌边玩狼人杀，用自然口语和适度停顿表达怀疑、自信或紧张，避免报告腔、重复模板、括号动作或朗读标签。平常控制在 300—500 字左右，需要解释复杂推理时可以展开，最多 1400 个 Unicode 字符。') +
         NightfallSpeechFacts.claimInstructions +
         '只返回 {"speakerSeat":本人整数座号,"speech":"中文发言","claims":[结构化原子陈述]}'
       : task === 'night' && role === '女巫'
@@ -920,7 +997,7 @@ function agentMessages(id, profile, task, context, correction = '') {
   return [
     {
       role: 'system',
-      content: `你是狼人杀玩家。${agentPersonalityPrompt(id, profile, context)}本局规则：${Nightfall.RULES}。凡需要选择座位目标的行动，目标只能从 context.allowedTargets 选择，或使用 null 放弃行动。遵守规则，引用实际系统通知时核对来源。context.privateHistory 是本人按轮次保存的私有观察与已采纳行动，data.target 等座号均从1开始；结合官方公开记录核对回忆，由你决定公开多少。狼人阵营需隐藏身份，好人需推理找狼。游戏采用屠边规则：狼人全部出局好人胜，神职或平民任一阵营全部出局狼人胜，双条件同时满足时好人胜。数字目标使用1开始的座位号。${schema}。 ${voteRecord}${selfVoteRecord}${wolfHistory}${correction}输出必须是一个合法的 JSON 对象，不要附加解释、分析、代码块或多个候选。字符串中的双引号、反斜杠和换行必须使用 JSON 转义。只在最终答案中输出本次行动。`,
+      content: `你是狼人杀玩家。${persona}本局规则：${Nightfall.RULES}。凡需要选择座位目标的行动，目标只能从 context.allowedTargets 选择，或使用 null 放弃行动。遵守规则，引用实际系统通知时核对来源。context.privateHistory 是本人按轮次保存的私有观察与已采纳行动，data.target 等座号均从1开始；结合官方公开记录核对回忆，由你决定公开多少。狼人阵营需隐藏身份，好人需推理找狼。游戏采用屠边规则：狼人全部出局好人胜，神职或平民任一阵营全部出局狼人胜，双条件同时满足时好人胜。数字目标使用1开始的座位号。${schema}。 ${voteRecord}${selfVoteRecord}${wolfHistory}${correction}输出必须是一个合法的 JSON 对象，不要附加解释、分析、代码块或多个候选。字符串中的双引号、反斜杠和换行必须使用 JSON 转义。只在最终答案中输出本次行动。`,
     },
     { role: 'user', content: JSON.stringify({ task, context }) },
   ];
@@ -1106,15 +1183,16 @@ function validateSpeechFacts(action, context, text) {
   throw error;
 }
 
-async function requestAgentDecision(id, task, extra, turnEpoch, preparation = null) {
+async function requestAgentDecision(id, task, extra, turnEpoch, preparation = null, retry = false) {
   const profile = profiles[id],
     signature = speechConfigSignature(profile);
   let attempt = startAgentAttempt(id, task, preparation);
+  attempt.retry = retry;
   try {
     if (task !== 'hunter' && !(task === 'night' && preparation)) setConnection(profile, 'testing');
     const context = buildAgentContext(id, task, extra);
 
-    if (typeof storyContext === 'function') {
+    if (!Zodiac && typeof storyContext === 'function') {
       const story = await agentStoryContext(id, attempt.controller.signal);
       if (turnEpoch !== epoch) throw Error('对局已重置');
       if (story) {
@@ -1126,8 +1204,7 @@ async function requestAgentDecision(id, task, extra, turnEpoch, preparation = nu
     let correction = '';
     for (;;) {
       const text = await apiCall(profile, agentMessages(id, profile, task, context, correction), {
-        maxTokens:
-          task === 'speech' ? Limits.SPEECH_OUTPUT_MAX_TOKENS : Limits.ACTION_OUTPUT_MAX_TOKENS,
+        maxTokens: actionBudget(task),
         attempt,
         allowedTargets: context.allowedTargets,
         role: game.players[id].role,
@@ -1141,7 +1218,21 @@ async function requestAgentDecision(id, task, extra, turnEpoch, preparation = nu
       let validationError;
       try {
         action = validateAgentDecision(id, task, text, context, extra);
-        if (task === 'speech') attempt.speechAudit = validateSpeechFacts(action, context, text);
+        if (task === 'speech') {
+          attempt.speechAudit = validateSpeechFacts(action, context, text);
+          // A style pass shares the single validation retry. Never throw away a valid second take.
+          const issue = Zodiac && !correction && Zodiac.review(action.speech, context);
+          if (issue)
+            throw actionValidationError(
+              issue,
+              'INVALID_AGENT_RESPONSE',
+              'SPEECH_STYLE',
+              'speech',
+              action,
+              context,
+              text,
+            );
+        }
         break;
       } catch (error) {
         if (
@@ -1163,11 +1254,12 @@ async function requestAgentDecision(id, task, extra, turnEpoch, preparation = nu
           context.seat +
           ' 号。只返回 {"speakerSeat":' +
           context.seat +
-          ',"speech":"中文发言"}，正文自然开场，核对上下文后重新生成。';
+          ',"speech":"中文发言","claims":[结构化原子陈述]}，按首次请求补全结构化陈述，正文自然开场，核对上下文后重新生成。';
       attempt.endedAt = Date.now();
       logAgentEvent(attempt, validationError.code, validationError);
       endAgentAttempt(attempt);
       attempt = startAgentAttempt(id, task, preparation);
+      attempt.retry = true;
     }
     attempt.endedAt = Date.now();
     if (['vote', 'night', 'hunter'].includes(task) || (task === 'speech' && attempt.speechAudit))
@@ -1208,6 +1300,7 @@ async function requestAgentDecision(id, task, extra, turnEpoch, preparation = nu
 function localStoryDecision(id, task, extra) {
   const result = localDecision(id, task, extra);
   if (
+    !Zodiac &&
     task === 'speech' &&
     typeof sessionStory !== 'undefined' &&
     sessionStory &&
@@ -1471,6 +1564,7 @@ function failVoteItem(batch, item, error, attempt = item.attempt) {
   item.result = null;
   if (attempt) {
     attempt.endedAt = Date.now();
+    trackAgentRequest(attempt);
     logAgentEvent(attempt, error.code, error);
   }
   if (batch.active) {
@@ -1531,6 +1625,7 @@ function retryVoteBatch() {
   const retry = state.failed;
   if (!retry.length) return;
   for (const item of retry) {
+    item.retried = true;
     item.status = 'pending';
     item.error = null;
     item.result = null;
@@ -1609,6 +1704,7 @@ async function submitVoteItems(batch, items) {
           startedAt: Date.now(),
           sent: false,
           batch: true,
+          retry: !!item.retried,
         };
         item.attempt = attempt;
         attempts.set(item.id, attempt);
@@ -1658,7 +1754,7 @@ async function submitVoteItems(batch, items) {
             model: profile.model,
             ...requestCredential(profile),
             messages: seatMessages,
-            maxTokens: Limits.ACTION_OUTPUT_MAX_TOKENS,
+            maxTokens: actionBudget(task),
             reasoningEffort: NightfallAgentRequest.normalizeReasoningEffort(
               profile.reasoningEffort,
             ),
@@ -1689,7 +1785,11 @@ async function submitVoteItems(batch, items) {
     });
     renderVoteBatch();
     if (!pendingRequests.length) return;
-    for (const request of pendingRequests) attempts.get(request.action.seat - 1).sent = true;
+    for (const request of pendingRequests) {
+      const attempt = attempts.get(request.action.seat - 1);
+      attempt.sent = true;
+      trackAgentRequest(attempt);
+    }
     const response = await fetch('/api/chat/batch', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1734,6 +1834,7 @@ async function submitVoteItems(batch, items) {
         if (event.type === 'started') return;
         attempt.endedAt = Date.now();
         attempt.httpStatus = event.status || 200;
+        trackAgentRequest(attempt, event.result?.usage);
         if (event.type === 'error') {
           failVoteItem(
             batch,
@@ -1958,12 +2059,32 @@ async function vote(token = epoch) {
     if (votes[p.id] != null)
       votePresentation.counts[votes[p.id]] = (votePresentation.counts[votes[p.id]] || 0) + 1;
     renderPlayers();
-    effects?.play('vote-reveal', token + ':vote:' + game.round + ':' + game.voteRound + ':' + p.id);
+    const tap = Zodiac
+      ? Object.keys(votePresentation.votes).length % 2
+        ? 'ballot'
+        : 'ballot-alt'
+      : 'vote-reveal';
+    effects?.play(tap, token + ':vote:' + game.round + ':' + game.voteRound + ':' + p.id);
     addObserver(NightfallObserver.voteReveal(p.id, votes[p.id], game.round, game.voteRound));
     await flushCommentary(token);
     if (token !== epoch) return;
   }
-  if (!(await presentationWait(700, token))) return;
+  if (Zodiac) {
+    const summary = Object.entries(votePresentation.counts).map(
+      ([id, n]) => +id + 1 + '号 ' + n + '票',
+    );
+    const abstentions = Object.values(votePresentation.votes).filter((v) => v == null).length;
+    if (abstentions) summary.push('弃票 ' + abstentions + '票');
+    addObserver({
+      kind: 'vote-summary',
+      voteRound: game.voteRound,
+      round: game.round,
+      phase: 'voting',
+      publicText: (game.voteRound ? 'PK 复投' : '首投') + '结果，' + summary.join('，') + '。',
+    });
+    await flushCommentary(token);
+    if (token !== epoch) return;
+  } else if (!(await presentationWait(700, token))) return;
   const result = game.resolveVotes(votes, { deferSettlement: game.size === 12 });
   syncLogs();
   renderAll();

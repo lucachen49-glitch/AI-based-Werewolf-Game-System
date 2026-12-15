@@ -9,6 +9,85 @@ const { createServer } = require('./server.cjs');
 const { run, inspect } = require('./video-media.cjs');
 const { recordingLatestPlayback, recordingStatusForJobs } = require('./recording.js');
 
+test('录像库只删除对应录像、片段及台词，拒绝操作录制中、合成中和跨站请求', async (t) => {
+  let resume;
+  const gate = new Promise((resolve) => {
+    resume = resolve;
+  });
+  const { root, base, request, wait } = await setup(t, {
+    transcode: async (source, target) => {
+      await gate;
+      await fs.copyFile(source, target);
+    },
+  });
+  t.after(resume);
+  const { data: job } = await request('/api/recordings', 'POST', { roomSize: 12 });
+  const { data: other } = await request('/api/recordings', 'POST', { roomSize: 12 });
+  const prefix = '/api/recordings/' + job.id;
+  assert.equal((await request(prefix, 'DELETE')).response.status, 409);
+  await request(prefix + '/chunks/0', 'PUT', Buffer.from('active'));
+  await request(prefix + '/finish', 'POST', { complete: true, expected: 1 });
+  assert.equal((await request(prefix, 'DELETE')).response.status, 409);
+  resume();
+  await wait(job.id, 'ready');
+  assert.equal(
+    (await fetch(base + prefix, { method: 'DELETE', headers: { Origin: 'http://example.com' } }))
+      .status,
+    403,
+  );
+  const folder = path.join(root, job.id);
+  await fs.writeFile(path.join(folder, 'transcript.json'), '{}');
+  await fs.writeFile(path.join(folder, '000000003.chunk.part'), 'part');
+  await fs.writeFile(path.join(root, job.filename + '.part.mp4'), 'part');
+  await fs.writeFile(path.join(folder, 'keep.txt'), 'user file');
+  assert.equal((await request(prefix, 'DELETE')).response.status, 409);
+  assert.equal(await fs.readFile(path.join(root, job.filename), 'utf8'), 'active');
+  await fs.unlink(path.join(folder, 'keep.txt'));
+  const row = (await request('/api/recordings?library=1')).data.recordings.find(
+    (j) => j.id === job.id,
+  );
+  assert.equal(row.canDelete, true);
+  assert.ok(row.bytes > 6);
+  const result = await request(prefix, 'DELETE');
+  assert.equal(result.data.deleted, true);
+  assert.equal(result.data.bytes, row.bytes);
+  assert.deepEqual(await fs.readdir(root), [other.id]);
+  assert.equal(
+    (await request(prefix + '/transcript', 'PUT', { entries: [] })).response.status,
+    404,
+  );
+  assert.equal((await request(prefix, 'GET')).response.status, 404);
+  assert.equal((await request(prefix, 'DELETE')).response.status, 404);
+});
+
+test('十人历史录像文件缺失仍可清理，拒绝删除名称冒用其他编号的录像', async (t) => {
+  const { root, request } = await setup(t);
+  const id = '10000000-0000-4000-8000-000000000001';
+  const wrong = '10000000-0000-4000-8000-000000000002';
+  const filename = 'nightfall-2026-12-12T07-16-37-274-10-' + id;
+  for (const entry of [id, wrong]) {
+    await fs.mkdir(path.join(root, entry));
+    await fs.writeFile(
+      path.join(root, entry, 'recording.json'),
+      JSON.stringify({
+        id: entry,
+        filename,
+        roomSize: 10,
+        createdAt: new Date().toISOString(),
+        status: 'ready',
+        chunks: 1,
+      }),
+    );
+  }
+  const { recordings } = (await request('/api/recordings?library=1')).data;
+  assert.equal(recordings.length, 1);
+  assert.equal(recordings[0].status, 'missing');
+  assert.equal(recordings[0].url, null);
+  assert.equal((await request('/api/recordings/' + wrong, 'DELETE')).response.status, 404);
+  assert.equal((await request('/api/recordings/' + id, 'DELETE')).response.status, 200);
+  assert.deepEqual(await fs.readdir(root), [wrong]);
+});
+
 async function setup(t, options = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'nightfall-recording-'));
   const server = createServer({ recoverVideoJobs: false, recordingOptions: { root, ...options } });
@@ -556,6 +635,8 @@ test('录屏启动限制采集帧率，优先 VP8 并兼容其他可用编码', 
         },
       },
       requestAnimationFrame: (callback) => callback(),
+      setTimeout,
+      clearTimeout,
       setInterval: () => 1,
       document: { getElementById: () => ({}) },
       CropTarget: { fromElement: async () => ({}) },
@@ -593,4 +674,92 @@ test('录屏启动限制采集帧率，优先 VP8 并兼容其他可用编码', 
     assert.equal(cropped, true);
     assert.equal(timeslice, 3000);
   }
+});
+
+test('星座录制锁定十二席，v1 人物表由服务端生成，唱票来源可回查', async (t) => {
+  const { request } = await setup(t);
+  const opts = { edition: 'zodiac', perspective: 'public', roomSize: 12, cast: [{ name: '伪造' }] };
+  for (const patch of [{ roomSize: 6 }, { perspective: 'all' }, { story: true }]) {
+    assert.equal(
+      (await request('/api/recordings', 'POST', { ...opts, ...patch })).response.status,
+      400,
+    );
+  }
+  const { data } = await request('/api/recordings', 'POST', opts);
+  const url = '/api/recordings/' + data.id + '/transcript';
+  await request(url, 'PUT', {
+    entries: [
+      {
+        id: 'e1',
+        kind: 'commentary',
+        eventKind: 'vote-reveal',
+        voter: 11,
+        target: 0,
+        text: '12号投给1号。',
+        startedMs: 1200,
+        endedMs: 1600,
+        stage: 'pk',
+        revealedRoles: ['狼人'],
+      },
+    ],
+  });
+  for (const route of [url, url + '/json']) {
+    const { data: json } = await request(route);
+    assert.equal(json.version, 1);
+    assert.equal(json.recordingId, data.id);
+    assert.equal(json.cast.length, 12);
+    assert.equal(json.cast[0].name, '小燃');
+    assert.equal(json.cast[11].seat, 11);
+    assert.equal(json.perspective, 'public');
+    assert.deepEqual(
+      [json.entries[0].voter, json.entries[0].target, json.entries[0].stage],
+      [11, 0, 'pk'],
+    );
+    assert.equal(json.entries[0].revealedRoles, undefined);
+  }
+  const { data: god } = await request('/api/recordings', 'POST', { ...opts, perspective: 'god' });
+  const privateCue = { id: 'e2', kind: 'commentary', eventKind: 'night-cue', text: '夜间提示' };
+  for (const job of [data, god]) {
+    const endpoint = '/api/recordings/' + job.id + '/transcript';
+    await request(endpoint, 'PUT', { entries: [privateCue] });
+    const entry = (await request(endpoint)).data.entries.find((e) => e.id === 'e2');
+    if (job === god) assert.equal(entry.eventKind, 'night-cue');
+    else assert.equal(entry, undefined);
+  }
+});
+
+test('录制授权后裁剪超时会解锁，迟到的画面不会意外开始录制', async () => {
+  const source = await fs.readFile(path.join(__dirname, 'recording.js'), 'utf8');
+  let timeout,
+    ready,
+    created = false;
+  const context = vm.createContext({
+    CropTarget: { fromElement: async () => ({}) },
+    setTimeout: (fn) => {
+      timeout = fn;
+    },
+    clearTimeout() {},
+    NightfallRecordingSurface: {
+      create() {
+        created = true;
+      },
+    },
+  });
+  vm.runInContext(source, context);
+  const pending = context.prepareCaptureSurface(
+    {},
+    {
+      cropTo: () =>
+        new Promise((resolve) => {
+          ready = resolve;
+        }),
+    },
+    {},
+  );
+  await new Promise(setImmediate);
+  timeout();
+  await assert.rejects(pending, /采集超时/);
+  ready();
+  await new Promise(setImmediate);
+  assert.equal(created, false);
 });

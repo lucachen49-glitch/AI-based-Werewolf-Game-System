@@ -4,56 +4,44 @@
     <link rel="icon" href="data:," />
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#17110f" />
-    <title>夜幕之下 · AI 狼人杀</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&family=Noto+Sans+SC:wght@400;500;600;700;800&display=swap"
-      rel="stylesheet"
-    />
+    <meta name="theme-color" content="#0b0e21" />
+    <title>十二星座狼人杀 · 今晚，谁最会演？</title>
     <link rel="stylesheet" href="styles.css" />
-    <link rel="stylesheet" href="manor.css" />
     <link rel="stylesheet" href="theme.css" />
     <link rel="stylesheet" href="story.css" />
-    <link rel="stylesheet" href="manor-twelve.css" />
     <link rel="stylesheet" href="fullscreen.css" />
     <link rel="stylesheet" href="portrait.css" />
     <link rel="stylesheet" href="recording.css" />
+    <link rel="stylesheet" href="zodiac.css" />
+    <link rel="stylesheet" href="zodiac-portrait.css" />
+    <link rel="stylesheet" href="studio.css" />
+    <link rel="stylesheet" href="zodiac-opening.css" />
   </head>
-  <body>
+  <body class="zodiac">
     <div class="ambient ambient-a"></div>
     <div class="ambient ambient-b"></div>
     <main class="app-shell">
       <aside class="sidebar">
         <div class="brand">
-          <div class="brand-mark">✦</div>
-          <div>
-            <strong>夜幕之下</strong>
-            <span>AI 狼人杀工作台</span>
-          </div>
+          <svg width="42" height="42" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+            <circle cx="24" cy="24" r="18" stroke="currentColor" />
+            <path fill="currentColor" d="M24 0L29 19L47 24L29 29L24 48L19 29L1 24L19 19Z" />
+            <circle cx="24" cy="24" r="4" fill="#11132b" />
+            <circle cx="39" cy="12" r="3" fill="currentColor" />
+          </svg>
+          <div><strong>十二星座狼人杀</strong><span>ZODIAC • WEREWOLF</span></div>
         </div>
-
-        <div class="sidebar-label">房间模式</div>
-        <div class="room-switch" role="tablist" aria-label="房间人数">
-          <button class="room-option active" data-room="6" role="tab">
-            6 人间 <small>新手局</small>
-          </button>
-          <button class="room-option" data-room="12" role="tab">
-            12 人间 <small>进阶局</small>
-          </button>
-        </div>
-
         <div class="side-rule-card">
           <div class="card-eyebrow">当前板子</div>
-          <div class="board-title" id="boardTitle">经典 6 人局</div>
+          <div class="board-title" id="boardTitle">十二星座狼人杀</div>
           <div class="role-pills" id="rolePills"></div>
           <div class="board-note" id="boardNote">狼队先手，女巫拥有一瓶解药与一瓶毒药。</div>
         </div>
 
         <nav class="side-nav" aria-label="功能导航">
-          <button class="nav-item active" data-view="table"><span>◈</span>游戏桌</button>
-          <button class="nav-item" data-view="agents"><span>⌁</span>Agent 配置</button>
+          <button class="nav-item active" data-view="table"><span>◈</span>游戏大厅</button>
+          <button class="nav-item" data-view="agents"><span>⌁</span>AI 嘉宾管理</button>
+          <button class="nav-item" data-view="library"><span>▷</span>录像库</button>
           <button class="nav-item" data-view="rules"><span>▤</span>规则手册</button>
           <a
             class="nav-item"
@@ -61,34 +49,22 @@
             target="_blank"
             rel="noopener"
             style="text-decoration: none"
-            ><span>✦</span>图片素材设置</a
-          >
-          <a
-            class="nav-item"
-            href="/scenario-settings.html"
-            target="_blank"
-            rel="noopener"
-            style="text-decoration: none"
-            ><span>▤</span>剧本工坊</a
+            ><span>✦</span>图片生成设置</a
           >
         </nav>
 
         <div class="sidebar-bottom">
-          <div class="live-chip"><i></i><span>全 AI 自动对局</span></div>
-          <button class="tiny-link" id="resetBtn">↺ 重置本局</button>
+          <div class="live-chip"><i></i><span>全 AI 对局</span></div>
+          <button class="tiny-link" id="resetBtn">↺ 结束并重新准备</button>
         </div>
       </aside>
 
       <section class="workspace">
         <header class="topbar">
-          <div class="crumb">
-            <span class="live-dot"></span><span>私人房间</span><b>/</b
-            ><span class="muted">暮色港湾 #0824</span>
-          </div>
           <div class="top-actions">
             <button class="icon-btn" id="soundBtn" title="声音开关">◒</button>
             <button class="profile-chip" id="profileBtn" title="配置 1 号席位">
-              <span class="mini-avatar">🦊</span><span>唐小梨</span><span class="chevron">⌄</span>
+              <span class="mini-avatar">🦊</span><span>小燃</span><span class="chevron">⌄</span>
             </button>
           </div>
         </header>
@@ -96,19 +72,21 @@
         <div class="content" id="tableView">
           <div class="page-heading">
             <div>
-              <div class="kicker" id="gameKicker">本地练习房 · 标准规则</div>
-              <h1>夜幕已落，<em>谁在说谎？</em></h1>
-              <p>配置 AI，点击开始。随机发牌、秘密行动、发言投票，全程自动进行。</p>
+              <div class="kicker" id="gameKicker">ZODIAC SHOW</div>
+              <h1>今晚，<em>谁最会演？</em></h1>
+              <p>12 位星座嘉宾 · 4 狼 4 神 4 民 · 随机发牌</p>
             </div>
             <div class="heading-actions">
-              <button class="secondary-btn watch-control" id="ruleIntroBtn">▷ 规则介绍</button>
+              <button class="secondary-btn watch-control" id="ruleIntroBtn">快速了解规则</button>
               <button class="secondary-btn watch-control" id="fullscreenBtn" aria-pressed="false">
                 ⛶ 全屏观战
               </button>
               <button class="secondary-btn" id="portraitBtn" aria-pressed="false">
-                ▯ 竖屏录制
+                ▯ 竖屏预览
               </button>
-              <button class="secondary-btn portrait-only" id="portraitResetBtn">↺ 重置对局</button>
+              <button class="secondary-btn portrait-only" id="portraitResetBtn">
+                ↺ 结束并重新准备
+              </button>
               <button class="secondary-btn" id="copyRoomBtn">⌘ 复制房间号</button>
               <button class="secondary-btn pause-btn" id="pauseBtn" disabled aria-pressed="false">
                 Ⅱ 暂停
@@ -116,11 +94,12 @@
               <button type="button" class="secondary-btn" id="endStalemateBtn" hidden>
                 结束本局
               </button>
-              <label class="recording-toggle"
-                ><input type="checkbox" id="autoRecord" /> 自动录屏</label
-              ><span id="recordingSupport" class="recording-support"></span
-              ><button class="primary-btn" id="startBtn">
-                <span class="play-icon">▶</span><span id="startText">开始游戏</span>
+              <button id="skipLine" class="secondary-btn" hidden>跳过发言</button>
+              <button id="reviewGame" class="secondary-btn" hidden>本局复盘</button>
+              <button id="recordStart" class="secondary-btn">● 录制本局</button>
+              <span id="recordingSupport" class="recording-support"></span>
+              <button class="primary-btn" id="startBtn">
+                <span class="play-icon">▶</span><span id="startText">开始观战</span>
               </button>
             </div>
           </div>
@@ -128,7 +107,7 @@
           <div class="recording-links">
             <details class="recording-panel">
               <summary id="recordingStatus" role="status">录屏准备就绪 · 查看本地录像</summary>
-              <div id="recordingList"></div>
+              <button class="secondary-btn" id="openLibrary">打开录像库</button>
               <div class="recording-item recording-agent-log">
                 <button type="button" id="downloadPublicLogBtn">下载公开对局日志</button>
                 <button type="button" id="downloadGameLogBtn" hidden>
@@ -145,16 +124,6 @@
               >▶ 打开最新回放</a
             >
           </div>
-          <div class="story-bar" id="storyBar">
-            <span class="story-label" id="storyRoomLabel">6 人序幕</span
-            ><label
-              >剧本<select id="storyChoice" aria-label="6 人剧本">
-                <option value="">标准狼人杀</option>
-              </select></label
-            ><button id="storyRefresh" title="刷新本机剧本">↻ 刷新</button>
-            <p id="storyHint">标准玩法，不播放剧情开场。</p>
-            <a href="/scenario-settings.html" target="_blank" rel="noopener">打开剧本工坊 ↗</a>
-          </div>
           <div class="status-strip">
             <div class="phase-card night" id="phaseCard">
               <span class="phase-icon">☾</span>
@@ -167,11 +136,11 @@
             </div>
             <div class="status-metric">
               <span class="label">存活玩家</span
-              ><strong id="aliveValue">06 <small>人</small></strong>
+              ><strong id="aliveValue">12 <small>人</small></strong>
             </div>
             <div class="status-metric">
-              <span class="label">AI 在线</span
-              ><strong class="teal" id="aiValue">04 <small>/ 06</small></strong>
+              <span class="label">API 席位</span
+              ><strong class="teal" id="aiValue">12 <small>/ 12</small></strong>
             </div>
             <div class="stage-progress">
               <div class="progress-head"><span>本局进度</span><b id="progressText">12%</b></div>
@@ -206,37 +175,43 @@
             <label
               >观战视角<select id="perspectiveInput" aria-label="观战视角">
                 <option value="god">上帝视角</option>
-                <option value="public">普通观战</option>
+                <option value="public">猜狼视角</option>
               </select></label
             ><span id="perspectiveLabel"></span
             ><button class="round-btn" id="narratorBtn" aria-pressed="false">♫ 旁白：关</button
-            ><button class="round-btn" id="effectsBtn" aria-pressed="true">♪ 音效：开</button
-            ><label class="effects-volume"
-              >音量<input
-                id="effectsVolume"
-                type="range"
-                min="0"
-                max="100"
-                value="30"
-                aria-label="音效音量"
-              /><output id="effectsVolumeLabel">30%</output></label
-            ><button
-              class="round-btn"
-              id="musicBtn"
-              aria-pressed="true"
-              title="对局开始后播放背景音乐"
-            >
-              ♫ 音乐：开</button
-            ><label class="effects-volume music-volume"
-              >音量<input
-                id="musicVolume"
-                type="range"
-                min="0"
-                max="100"
-                value="15"
-                aria-label="背景音乐音量"
-              /><output id="musicVolumeLabel">15%</output></label
-            ><button
+            ><button class="round-btn" id="audioSettings">♫ 声音设置</button>
+            <dialog class="studio-dialog" id="soundDialog" aria-label="声音设置">
+              <h2>声音设置</h2>
+              <button class="round-btn" id="effectsBtn" aria-pressed="true">♪ 音效：开</button
+              ><label class="effects-volume"
+                >音量<input
+                  id="effectsVolume"
+                  type="range"
+                  min="0"
+                  max="100"
+                  value="30"
+                  aria-label="音效音量"
+                /><output id="effectsVolumeLabel">30%</output></label
+              ><button
+                class="round-btn"
+                id="musicBtn"
+                aria-pressed="true"
+                title="对局开始后播放背景音乐"
+              >
+                ♫ 音乐：开</button
+              ><label class="effects-volume music-volume"
+                >音量<input
+                  id="musicVolume"
+                  type="range"
+                  min="0"
+                  max="100"
+                  value="15"
+                  aria-label="背景音乐音量"
+                /><output id="musicVolumeLabel">15%</output></label
+              >
+              <form method="dialog"><button class="primary-btn">完成</button></form>
+            </dialog>
+            <button
               class="secondary-btn"
               id="railToggle"
               aria-expanded="true"
@@ -295,7 +270,7 @@
                   <h2>玩家席位</h2>
                 </div>
                 <div class="table-tools">
-                  <span class="seat-count" id="seatCount">6 / 6</span
+                  <span class="seat-count" id="seatCount">12 / 12</span
                   ><button class="round-btn" id="voiceBtn" aria-pressed="false">
                     ♫ 对白语音：关</button
                   ><label class="speed-control"
@@ -328,14 +303,14 @@
                 >
                   <img
                     class="portrait-backdrop"
-                    src="assets/manor/manor-room.webp"
+                    src="assets/zodiac/stage.webp"
                     alt=""
                     draggable="false"
                   />
                   <div class="portrait-vignette"></div>
                   <header class="portrait-heading">
-                    <span class="portrait-eyebrow">NIGHTFALL · 夜幕之下</span>
-                    <h2 id="portraitTitle">血月下的长桌</h2>
+                    <span class="portrait-eyebrow">ZODIAC ・ WEREWOLF</span>
+                    <h2 id="portraitTitle">十二星座狼人杀</h2>
                     <p id="portraitPhase"></p>
                     <span id="portraitPerspective"></span>
                   </header>
@@ -351,7 +326,7 @@
                   </section>
                   <section class="portrait-idle" id="portraitIdle">
                     <div class="portrait-phase-symbol" id="portraitSymbol">☾</div>
-                    <span class="portrait-eyebrow" id="portraitIdleKicker">暮色庄园</span>
+                    <span class="portrait-eyebrow" id="portraitIdleKicker">星座演播厅</span>
                     <h3 id="portraitIdleTitle">等待入座</h3>
                     <div id="portraitVoteSummary"></div>
                   </section>
@@ -367,27 +342,25 @@
                   class="table-viewport"
                   id="tableViewport"
                   tabindex="0"
-                  aria-label="圆桌席位，小屏幕可横向滚动"
+                  aria-label="星座舞台，按座号查看发言"
                 >
                   <div class="table-scene" id="tableScene">
                     <div class="table-glow"></div>
                     <img
                       class="manor-room-art"
-                      src="assets/manor/manor-room.webp"
+                      src="assets/zodiac/stage.webp"
                       data-manor-asset="room"
-                      alt=""
-                      draggable="false"
-                    /><img
-                      class="manor-table-art"
-                      src="assets/manor/manor-table.webp"
-                      data-manor-asset="table"
                       alt=""
                       draggable="false"
                     />
                     <div class="table-ring"></div>
+                    <div class="stage-mid">
+                      <span id="stageSeats"></span><b id="stageLine"></b><span>✦ ZODIAC</span>
+                    </div>
                     <div class="table-center">
                       <div class="moon">☾</div>
-                      <strong>暮色港湾</strong><span id="centerHint">等待狼人选择今晚的目标</span>
+                      <strong>十二星座狼人杀</strong
+                      ><span id="centerHint">等待狼人选择今晚的目标</span>
                       <div class="center-seal"><i></i> 标准规则</div>
                     </div>
                     <div class="players-grid" id="playersGrid"></div>
@@ -401,7 +374,7 @@
                   aria-live="polite"
                 ></div>
               </div>
-              <p class="table-scroll-hint">顺时针落座 · 小屏幕可左右滑动查看圆桌</p>
+              <p class="table-scroll-hint">点击星座嘉宾查看发言</p>
               <div class="table-legend">
                 <span><i class="dot teal-dot"></i>AI 席位</span
                 ><span><i class="dot gold-dot"></i>当前行动</span
@@ -413,13 +386,20 @@
             <aside class="spectator-rail panel" id="spectatorRail" aria-label="观战记录">
               <div class="panel-head compact">
                 <div>
-                  <span class="panel-kicker">VOICES AT THE TABLE</span>
-                  <h2 id="speechTab">发言记录</h2>
+                  <div class="rail-tabs" aria-label="记录分类">
+                    <button id="speechTab" data-record-panel="speeches" aria-pressed="true">
+                      发言
+                    </button>
+                    <button data-record-panel="votes" aria-pressed="false">票型</button>
+                    <button data-record-panel="events" aria-pressed="false">动态</button>
+                  </div>
                 </div>
                 <div class="rail-head-actions">
                   <button class="rail-close" id="railClose" aria-label="收起观战记录">×</button>
                 </div>
               </div>
+              <div id="votePanel" hidden></div>
+              <div id="eventPanel" hidden></div>
               <div class="speech-filters" id="speechFilters">
                 <label
                   >玩家<select id="recordSeat" aria-label="筛选玩家发言">
@@ -452,24 +432,76 @@
           </section>
         </div>
 
+        <div class="content hidden" id="libraryView">
+          <div class="page-heading">
+            <div>
+              <div class="kicker">RECORDINGS</div>
+              <h1>录像<em>库</em></h1>
+              <p id="libraryTotal" role="status">正在读取本地录像…</p>
+            </div>
+            <button class="secondary-btn" id="refreshLibrary">刷新录像</button>
+          </div>
+          <div class="library-tools">
+            <input
+              id="librarySearch"
+              type="search"
+              aria-label="搜索录像"
+              placeholder="搜索日期、编号、文件名"
+            />
+            <select id="libraryFilter" aria-label="录像状态">
+              <option value="">全部状态</option>
+              <option value="complete">完整对局</option>
+              <option value="unfinished">未完局</option>
+              <option value="missing">文件缺失</option>
+              <option value="failed">合成失败</option>
+              <option value="empty">无片段</option>
+              <option value="processing">录制或合成中</option>
+            </select>
+            <select id="libraryPerspective" aria-label="录像视角">
+              <option value="">全部视角</option>
+              <option value="public">猜狼视角</option>
+              <option value="god">上帝视角</option>
+              <option value="legacy">历史录像</option>
+            </select>
+            <select id="librarySort" aria-label="日期排序">
+              <option value="desc">最新在前</option>
+              <option value="asc">最早在前</option>
+            </select>
+          </div>
+          <div class="library-selection">
+            <label><input type="checkbox" id="libraryAll" /> 本页全选</label>
+            <span id="librarySelected"></span
+            ><button id="deleteSelected" class="danger-btn" disabled>批量删除</button>
+          </div>
+          <p id="libraryMessage" role="status"></p>
+          <div id="recordingList"></div>
+          <div class="library-pages">
+            <button class="secondary-btn" id="libraryPrev">上一页</button
+            ><span id="libraryPage"></span
+            ><button class="secondary-btn" id="libraryNext">下一页</button>
+          </div>
+        </div>
         <div class="content hidden" id="agentsView">
           <div class="page-heading compact-heading">
             <div>
-              <div class="kicker">PLAYER LAB · 可替换人格</div>
-              <h1>为每个席位，<em>装上一个灵魂。</em></h1>
-              <p>
-                每个席位独立绑定模型、人格和形象，角色由系统开局随机分配；可将勾选记住的密钥加密保存在本机游戏服务中，清理浏览器缓存后也能恢复。
-              </p>
+              <div class="kicker">CAST · 常驻嘉宾</div>
+              <h1>十二星座<em>嘉宾档案</em></h1>
+              <p>每位嘉宾固定入座，身份每局随机。可独立调整模型、表达风格和幽默程度。</p>
             </div>
             <button class="primary-btn" id="saveAllAgents">保存全部配置</button>
           </div>
           <div class="agent-toolbar panel">
             <div>
-              <b id="agentCount">6 个席位</b
+              <b id="agentCount">12 个席位</b
               ><span>
-                · API 配置 <strong id="configuredCount">0</strong> 个 · 其余使用本地模拟</span
+                · 大模型 Agent <strong id="configuredCount">0</strong> 席 · 离线模拟
+                <strong id="offlineCount">12</strong> 席</span
               >
+              <p id="agentOverview"></p>
             </div>
+            <button class="secondary-btn" id="bulkAgents">批量配置 / 复制</button>
+            <button class="secondary-btn" id="hostDiagnostics" hidden>主持人诊断</button>
+            <button class="secondary-btn" id="retryConnections">重测失败席位</button>
             <button class="secondary-btn" id="testAllBtn">▷ 批量测试连接</button>
           </div>
           <div class="agent-grid" id="agentGrid"></div>
@@ -480,11 +512,7 @@
             <div>
               <div class="kicker">RULEBOOK · 内置规则</div>
               <h1>一张桌子，<em>两套胜利条件。</em></h1>
-              <p>规则会跟随人数自动切换，AI 也会读取相同的状态机。</p>
-            </div>
-            <div class="rule-toggle">
-              <button class="rule-mode active" data-rule="6">6 人板子</button
-              ><button class="rule-mode" data-rule="12">12 人板子</button>
+              <p>十二人标准局 · 无警长 · 星座不影响身份与胜负</p>
             </div>
           </div>
           <div class="rules-layout">
@@ -492,7 +520,7 @@
               <div class="panel-head compact">
                 <div>
                   <span class="panel-kicker">RULES IN BRIEF</span>
-                  <h2 id="ruleTitle">经典 6 人局</h2>
+                  <h2 id="ruleTitle">十二星座狼人杀</h2>
                 </div>
                 <button class="round-btn" id="readRulesBtn">▷ 语音介绍规则</button>
               </div>
@@ -533,6 +561,74 @@
     >
       观战记录
     </button>
+    <dialog class="studio-dialog" id="deleteDialog" aria-labelledby="deleteHeading">
+      <h2 id="deleteHeading">永久删除本地录像？</h2>
+      <p id="deleteSummary"></p>
+      <ul id="deleteFiles"></ul>
+      <p>
+        将同时清除所选视频、原始片段、台词稿及待同步数据。此操作无法撤销。另存的副本和独立对局日志会保留。
+      </p>
+      <form method="dialog">
+        <button class="secondary-btn" autofocus>取消</button
+        ><button id="confirmDelete" class="danger-btn" type="button">永久删除</button>
+      </form>
+    </dialog>
+    <dialog class="studio-dialog" id="startDialog" aria-labelledby="startHeading">
+      <h2 id="startHeading">本局 AI 配置</h2>
+      <p id="startRoster"></p>
+      <p id="captureNote"></p>
+      <form method="dialog">
+        <button class="secondary-btn">取消</button
+        ><button type="button" class="secondary-btn" id="checkAgents">前往配置</button
+        ><button type="button" class="primary-btn" id="confirmStart">确认混合开局</button>
+      </form>
+    </dialog>
+    <dialog class="studio-dialog" id="bulkDialog" aria-labelledby="bulkHeading">
+      <h2 id="bulkHeading">批量配置嘉宾</h2>
+      <label
+        >复制接口配置<select id="bulkSource">
+          <option value="">手动填写</option>
+        </select></label
+      >
+      <label>接口地址<input id="bulkEndpoint" type="url" placeholder="https://…/v1" /></label>
+      <label>模型名称<input id="bulkModel" /></label>
+      <label
+        >推理强度<select id="bulkEffort">
+          <option value="medium">中</option>
+          <option value="high">高</option>
+          <option value="xhigh">超高</option>
+        </select></label
+      >
+      <label
+        >API Key<input
+          id="bulkKey"
+          type="password"
+          autocomplete="new-password"
+          placeholder="留空保留各席同地址密钥"
+      /></label>
+      <label><input type="checkbox" id="bulkCopyKey" /> 同时使用来源席位的密钥</label>
+      <label><input type="checkbox" id="bulkRemember" checked /> 在本机加密保存新密钥</label>
+      <p>
+        应用后将覆盖选中席位的大模型配置，保留星座、人格和幽默程度。变更地址需提供对应的新密钥。
+      </p>
+      <label><input type="checkbox" id="bulkAll" /> 全选目标席位</label>
+      <div id="bulkSeats"></div>
+      <p id="bulkMessage" role="alert"></p>
+      <form method="dialog">
+        <button class="secondary-btn">取消</button
+        ><button type="button" id="applyBulk" class="primary-btn">应用并保存</button>
+      </form>
+    </dialog>
+    <dialog class="studio-dialog" id="reviewDialog" aria-label="本局复盘">
+      <form method="dialog"><button class="secondary-btn">关闭</button></form>
+      <div id="reviewContent"></div>
+    </dialog>
+    <dialog class="topics" id="topicsDialog" aria-labelledby="topicsTitle">
+      <form method="dialog"><button aria-label="关闭选题">×</button></form>
+      <span class="panel-kicker">POST GAME</span>
+      <h2 id="topicsTitle">精彩片段与选题</h2>
+      <div id="topicsContent"></div>
+    </dialog>
     <div class="toast" id="toast" role="status"></div>
     <div class="modal-backdrop hidden" id="rulesBackdrop">
       <section
@@ -544,7 +640,7 @@
         <button class="modal-close" id="closeRulesIntro" aria-label="关闭规则介绍">×</button>
         <div class="modal-kicker">RULES · LISTEN &amp; WATCH</div>
         <h2 id="narratedRulesTitle">规则介绍</h2>
-        <p>自然中文女声，带你了解这一局的玩法。对局中打开介绍会暂停游戏，关闭后点击“继续对局”。</p>
+        <p>12 人标准局，星座固定，身份随机。</p>
         <div id="narratedRuleSections"></div>
         <div class="rules-intro-footer">
           <span id="rulesVoiceStatus" role="status"></span
@@ -556,36 +652,24 @@
     <div class="modal-backdrop hidden" id="modalBackdrop">
       <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
         <button class="modal-close" id="modalClose" aria-label="关闭">×</button>
+        <div id="manorPortraitPreview" class="manor-portrait-preview"></div>
         <div class="modal-kicker">PLAYER PERSONALITY</div>
-        <h2 id="modalTitle">配置 Agent</h2>
+        <h2 id="modalTitle">编辑嘉宾</h2>
         <p id="modalSubtitle">一个席位，一种思考方式。</p>
         <div class="form-row">
           <label>玩家昵称<input id="nameInput" maxlength="12" /></label
           ><label
-            >控制方式<select id="controlInput">
-              <option value="local">本地模拟 AI</option>
-              <option value="api">独立 API Agent</option>
+            >AI 驱动方式<select id="controlInput">
+              <option value="local">离线模拟</option>
+              <option value="api">大模型 Agent</option>
             </select></label
           >
         </div>
-        <section class="manor-settings">
-          <label class="full-label"
-            >席位立绘<select id="manorPortraitInput" aria-label="席位立绘"></select
-          ></label>
-          <div id="manorPortraitPreview" class="manor-portrait-preview"></div>
-          <p>
-            立绘固定跟随席位，随机发牌不会改变外观。6 / 12
-            人间均可选择十二位正式人物，也可使用当前头像。
-          </p>
-        </section>
-        <label class="full-label">卡通形象</label>
-        <div class="avatar-picker" id="avatarPicker"></div>
-        <label class="full-label"
-          >自定义头像图片（本机上传，最大 1MB）<input
-            id="avatarUpload"
-            type="file"
-            accept="image/png,image/jpeg,image/webp"
-        /></label>
+        <div hidden>
+          <select id="manorPortraitInput"></select>
+          <div id="avatarPicker"></div>
+          <input id="avatarUpload" type="file" />
+        </div>
         <div class="form-row">
           <label>模型名称<input id="modelInput" placeholder="例如：你的模型 ID" /></label
           ><label
@@ -603,7 +687,7 @@
           </select></label
         >
         <p class="agent-reasoning" id="reasoningEffortInfo">
-          仅 API Agent 请求使用此设置。本地模拟席位不会发送推理参数。
+          仅大模型 Agent 使用此设置。离线模拟席位不会发送推理参数。
         </p>
         <p class="agent-reasoning">
           历史上下文 · 完整历史，所有行动均携带本人权限内的全部游戏记录。
@@ -629,8 +713,8 @@
         </p>
         <section class="personality-settings" aria-labelledby="personalitySettingsTitle">
           <h3 id="personalitySettingsTitle">人物性格与幽默</h3>
-          <p>用于 API Agent 的游戏发言，可随时调整人物的表达方式。</p>
-          <label class="full-label">性格预设<select id="personalityPresetInput"></select></label>
+          <p>用于大模型 Agent 的游戏发言，可随时调整人物的表达方式。</p>
+          <label hidden>性格预设<select id="personalityPresetInput"></select></label>
           <label class="full-label"
             >性格特点<textarea
               id="personalityInput"
@@ -759,14 +843,13 @@
     <script src="engine.js"></script>
     <script src="voices.js"></script>
     <script src="observer.js"></script>
-    <script src="soundfx.js?v=bell-v1"></script>
+    <script src="soundfx.js?v=zodiac-v1"></script>
+    <script src="zodiac.js"></script>
+    <script src="zodiac-topics.js"></script>
+    <script src="zodiac-opening.js"></script>
     <script src="spectator.js"></script>
     <script src="manor.js"></script>
-    <script src="character-intros.js"></script>
-    <script src="scenario-samples.js"></script>
-    <script src="scenario.js"></script>
-    <script src="story-player.js"></script>
-    <script src="story-game.js"></script>
+
     <script src="api-wait.js"></script>
     <script src="portrait.js"></script>
     <script src="recording-surface.js"></script>
@@ -776,6 +859,8 @@
     <script src="app-agent.js"></script>
     <script src="app-config.js"></script>
     <script src="app-recording.js"></script>
+    <script src="studio.js"></script>
+    <script src="library.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

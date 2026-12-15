@@ -80,6 +80,26 @@ async function fixture(t, options = {}) {
     });
   return { base, endpoint, profile, post, seen };
 }
+test('仅已核验的嘉宾地址可在连接测试和对局中启用 Fake-IP', async (t) => {
+  const endpoint = 'https://relay.example/v1';
+  const flags = [];
+  const transport = async (_url, init) => {
+    flags.push(init.allowAgentFakeIp);
+    return new Response(JSON.stringify(agentResponse('OK')));
+  };
+  const { post } = await fixture(t, {
+    agentConfigStore: { credential: async () => ({ endpoint, apiKey: 'saved' }) },
+    connectionFetchImpl: transport,
+    gameFetchImpl: transport,
+  });
+  const saved = { endpoint, profileSeat: 1, apiKey: undefined };
+  assert.equal((await post(saved)).status, 200);
+  assert.equal((await post({ ...saved, purpose: 'game-action' })).status, 200);
+  assert.equal((await post({ ...saved, endpoint: 'https://other.example' })).status, 409);
+  await post({ endpoint, profileSeat: 1, allowAgentFakeIp: true, savedAgentEndpoint: true });
+  assert.deepEqual(flags, [true, true, false]);
+});
+
 async function bounded(promise) {
   let timer;
   try {

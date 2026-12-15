@@ -6,6 +6,7 @@
   'use strict';
   const SPEECH_CHAR_LIMIT = 1400;
   const AGENT_OUTPUT_MAX_TOKENS = 25000;
+  const ZODIAC_BUDGET = Object.freeze({ speech: 12000, night: 8192, vote: 4096, hunter: 8192 });
   const SPEECH_OUTPUT_MAX_TOKENS = AGENT_OUTPUT_MAX_TOKENS;
   const ACTION_OUTPUT_MAX_TOKENS = AGENT_OUTPUT_MAX_TOKENS;
   const CONNECTION_TEST_OUTPUT_MAX_TOKENS = 350;
@@ -25,6 +26,7 @@
       .join('');
   }
   return {
+    ZODIAC_BUDGET,
     AGENT_OUTPUT_MAX_TOKENS,
     SPEECH_CHAR_LIMIT,
     SPEECH_OUTPUT_MAX_TOKENS,

@@ -1,0 +1,676 @@
+/* Star stage · common controls and working panels */
+.zodiac .side-nav .nav-item {
+  padding: 0 clamp(8px, 1vw, 18px);
+}
+.zodiac .studio-dialog {
+  background: linear-gradient(145deg, #1b2141, #10142b 70%);
+  color: var(--text);
+  border: 1px solid #484f7d;
+  box-shadow: 0 25px 100px #0009;
+  padding: 26px;
+  border-radius: 20px;
+  max-width: calc(100vw - 24px);
+  width: 520px;
+  max-height: 88dvh;
+  overflow: auto;
+  margin: auto;
+  font-size: 14px;
+}
+.zodiac .studio-dialog::backdrop {
+  background: #030617b8;
+  backdrop-filter: blur(5px);
+}
+.zodiac .studio-dialog h2 {
+  font-size: 21px;
+  margin: 0 0 15px;
+  color: #f3f1ff;
+}
+.zodiac .studio-dialog h3 {
+  margin: 20px 0 8px;
+  color: var(--violet);
+}
+.zodiac :is(.studio-dialog, #libraryView, #agentOverview) p,
+.zodiac #agentOverview {
+  font-size: 13px;
+  line-height: 1.75;
+  color: var(--soft);
+  margin: 8px 0;
+}
+.zodiac .studio-dialog form,
+.zodiac .library-tools,
+.zodiac .library-pages,
+.zodiac .library-selection {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.zodiac .studio-dialog form {
+  justify-content: flex-end;
+  margin: 20px 0 0;
+}
+.zodiac
+  :is(.studio-dialog, .library-tools)
+  :is(input:not([type='checkbox'], [type='range']), select) {
+  padding: 10px 12px;
+  color: #eff0ff;
+  border: 1px solid #3a446b;
+  border-radius: 9px;
+  min-width: 0;
+  background: #0d1126;
+  font: inherit;
+}
+.zodiac :is(.studio-dialog, .library-selection, #recordingList) input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--violet);
+  margin: 0 6px 0 0;
+  vertical-align: middle;
+}
+.zodiac #bulkDialog > label {
+  display: block;
+  color: var(--soft);
+  margin: 12px 0;
+  font-size: 13px;
+}
+.zodiac #bulkDialog label :is(input:not([type='checkbox']), select) {
+  display: block;
+  width: 100%;
+  margin-top: 5px;
+}
+.zodiac #bulkSeats,
+.review-cast {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.zodiac :is(#bulkSeats label, .review-cast span) {
+  background: #21294b;
+  padding: 9px 10px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+.zodiac #bulkMessage,
+.zodiac #deleteSummary {
+  color: #ffbd99;
+}
+.zodiac #deleteFiles {
+  list-style: none;
+  background: #090e22;
+  padding: 12px;
+  border-radius: 10px;
+  max-height: 24vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font: 12px/1.8 monospace;
+  color: #ced5f3;
+}
+.zodiac #soundDialog {
+  width: 360px;
+}
+.zodiac #soundDialog .effects-volume {
+  display: flex !important;
+  gap: 10px;
+  margin: 12px 0 20px;
+  align-items: center;
+}
+.zodiac #soundDialog .effects-volume input {
+  width: auto;
+  flex: 1;
+}
+.zodiac #soundDialog .round-btn {
+  display: inline-flex !important;
+}
+.zodiac #recordStart {
+  color: #ffd5d8;
+  border-color: #91465c;
+  background: #431f37;
+}
+.zodiac .heading-actions :is(#recordStart, #reviewGame, #skipLine):not([hidden]) {
+  display: inline-flex;
+  justify-content: center;
+}
+.zodiac #recordingSupport:not(:empty) {
+  font-size: 11px;
+  max-width: 135px;
+  line-height: 1.35;
+  text-align: center;
+}
+.zodiac #openLibrary {
+  margin: 8px;
+}
+.zodiac .agent-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.zodiac .agent-toolbar > div {
+  flex: 1;
+  min-width: 230px;
+}
+.zodiac #agentsView .agent-head h3 {
+  font-size: 16px;
+  max-width: none;
+}
+.zodiac #agentsView :is(.agent-meta, .agent-status, .agent-field, .agent-field strong) {
+  font-size: 12px;
+  line-height: 1.55;
+}
+.zodiac #agentsView .agent-field strong {
+  overflow-wrap: anywhere;
+  white-space: normal;
+  text-align: right;
+}
+.zodiac #agentsView :is(.agent-toolbar, button),
+.zodiac #modalBackdrop :is(input, select, textarea, button) {
+  font-size: 13px;
+}
+.zodiac #agentsView .config-btn {
+  min-height: 36px;
+}
+.zodiac .latency {
+  font-size: 12px;
+  margin-left: 8px;
+  color: var(--muted);
+}
+.zodiac .agent-card .agent-error {
+  overflow-wrap: anywhere;
+}
+.zodiac .danger-btn,
+.zodiac #recordingList .delete-one {
+  padding: 9px 16px;
+  color: #ffbaba;
+  background: #381c32;
+  border: 1px solid #74354f;
+  border-radius: 9px;
+  font-weight: 600;
+}
+.zodiac :is(.danger-btn, .delete-one):hover:not(:disabled) {
+  background: #732035;
+  color: white;
+}
+.zodiac #libraryView {
+  max-width: 1320px;
+  margin: 0 auto;
+}
+.zodiac .library-tools {
+  padding: 16px 0;
+}
+.zodiac .library-tools input[type='search'] {
+  flex: 1;
+  min-width: 200px;
+}
+.zodiac .library-selection {
+  justify-content: space-between;
+  padding: 12px 16px;
+  border: 1px solid #353d63;
+  background: #191f3b;
+  border-radius: 12px;
+}
+.zodiac #librarySelected {
+  flex: 1;
+  font-size: 13px;
+  color: var(--muted);
+}
+.zodiac #libraryMessage {
+  color: var(--gold);
+  overflow-wrap: anywhere;
+}
+.zodiac #recordingList {
+  display: grid;
+  gap: 9px;
+  padding-top: 8px;
+}
+.zodiac #recordingList .recording-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 0;
+  border: 1px solid #293253;
+  border-radius: 12px;
+  padding: 16px;
+  background: #11172f;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.zodiac #recordingList .recording-item:has(input:checked) {
+  border-color: #aa92f0;
+  background: #232446;
+}
+.zodiac #recordingList .recording-item > span {
+  flex: 1;
+  min-width: 230px;
+  color: #e4e7fc;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.zodiac #recordingList .recording-item:is([data-status='missing'], [data-status='failed']) > span {
+  color: #ffc5a2;
+}
+.zodiac #recordingList .recording-item strong {
+  font-size: 12px;
+  color: var(--teal);
+  padding-right: 8px;
+}
+.zodiac #recordingList .recording-item :is(button, a) {
+  padding: 6px 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.zodiac #recordingList .delete-one {
+  order: 5;
+}
+.zodiac .library-pages {
+  justify-content: center;
+  color: var(--muted);
+  padding: 20px 0;
+}
+.zodiac #reviewDialog {
+  width: 850px;
+}
+.zodiac #reviewDialog form {
+  float: right;
+  margin: 0 0 8px 16px;
+}
+.zodiac .review-votes {
+  overflow: auto;
+}
+.zodiac .rail-tabs {
+  display: flex;
+  gap: 4px;
+}
+.zodiac .rail-tabs button {
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #bfc8e8;
+  padding: 7px 13px;
+  font-size: 14px;
+}
+.zodiac .rail-tabs button[aria-pressed='true'] {
+  background: #373562;
+  color: #eeecff;
+  font-weight: 700;
+}
+.zodiac #spectatorRail > .panel-head {
+  padding: 9px 12px;
+}
+.zodiac #observerRail {
+  display: none !important;
+}
+.zodiac #eventPanel,
+.zodiac #votePanel {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  color: var(--soft);
+}
+.zodiac #eventPanel .narrator-panel {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.zodiac #eventPanel .commentary-caption {
+  overflow: auto;
+}
+.zodiac #eventPanel .panel-head {
+  display: none;
+}
+.zodiac #votePanel p {
+  padding: 18px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.zodiac #seatVotes {
+  font-size: 12px;
+  color: var(--teal);
+  padding: 6px 14px;
+  overflow: auto;
+  max-height: 145px;
+  flex-shrink: 0;
+}
+.zodiac #seatVotes summary {
+  cursor: pointer;
+}
+.zodiac #seatVotes p {
+  color: var(--soft);
+  margin: 5px 0;
+}
+.zodiac .vote-matrix {
+  border-collapse: separate;
+  border-spacing: 0;
+  text-align: left;
+  width: 100%;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+.zodiac .vote-matrix :is(td, th) {
+  padding: 9px 10px;
+  border-bottom: 1px solid #2b3354;
+}
+.zodiac .vote-matrix th {
+  background: #1c2340;
+  color: #d0d6ef;
+  position: sticky;
+  left: 0;
+  z-index: 1;
+}
+.zodiac .vote-matrix thead th {
+  top: 0;
+  z-index: 2;
+}
+.zodiac .vote-matrix thead th:first-child {
+  z-index: 3;
+}
+.zodiac .vote-matrix :is(tfoot, .decisive) {
+  color: var(--gold);
+}
+.zodiac #votePanel .vote-matrix :is(td, th) {
+  padding: 6px 5px;
+}
+.zodiac #votePanel .vote-matrix tfoot td {
+  position: sticky;
+  bottom: 0;
+  background: #1c2340;
+}
+.zodiac #votePanel .vote-matrix tfoot th {
+  bottom: 0;
+}
+.zodiac .star-player .seat-overlay {
+  width: auto;
+}
+.zodiac #portraitVoteSummary .leading {
+  color: var(--gold);
+  border-color: #f3c371;
+  background: #402d36;
+}
+.zodiac #portraitHeroRole {
+  color: var(--violet);
+  font-size: 3.2cqw;
+}
+.zodiac #tableView .heading-actions {
+  gap: 7px;
+  max-width: none;
+  flex-wrap: wrap;
+}
+.zodiac #actionPanel.compact-status .auto-summary p {
+  display: none;
+}
+.zodiac #actionPanel.compact-status:not(:has(.api-wait-actions)) {
+  display: none;
+}
+.zodiac #actionPanel.compact-status .api-wait-actions button {
+  padding: 4px 8px;
+  font-size: 12px;
+}
+.zodiac #actionPanel.compact-status {
+  padding: 4px 12px;
+}
+.zodiac #actionPanel:not(.compact-status) .auto-summary p {
+  max-height: 70px;
+  overflow: auto;
+}
+.zodiac #actionPanel .auto-summary h3 {
+  font-size: 14px;
+}
+.zodiac:not(.portrait-mode, .watch-mode) #tableView {
+  gap: 10px;
+}
+.zodiac:not(.portrait-mode, .watch-mode) #tableView > .page-heading {
+  padding: 18px 0 6px;
+}
+.zodiac:not(.portrait-mode, .watch-mode) #tableView .game-layout {
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) clamp(268px, 23vw, 370px);
+  height: clamp(405px, min(42vw, calc(100dvh - 245px)), 780px);
+}
+.zodiac:not(.portrait-mode, .watch-mode) #tableView #spectatorRail {
+  grid-area: 1/2;
+}
+.zodiac:not(.portrait-mode, .watch-mode) #tableView .table-panel {
+  grid-area: 1/1;
+}
+.zodiac.rail-collapsed:not(.portrait-mode, .watch-mode) #tableView .game-layout {
+  grid-template-columns: minmax(0, 1fr);
+}
+.zodiac:not(.portrait-mode, .watch-mode, .rail-collapsed) #tableView #spectatorRail {
+  display: flex !important;
+  max-width: none;
+  flex-direction: column;
+}
+.zodiac:not(.portrait-mode, .watch-mode) #tableView .table-panel > .panel-head {
+  padding: 7px 15px;
+}
+.zodiac:not(.portrait-mode, .watch-mode):not([data-phase='lobby']) #tableView > .page-heading {
+  padding: 9px 0 0;
+}
+.zodiac:not(.portrait-mode, .watch-mode):not([data-phase='lobby'])
+  #tableView
+  > .page-heading
+  > div:first-child {
+  display: none;
+}
+.zodiac:not(.portrait-mode, .watch-mode):not([data-phase='lobby']) .heading-actions {
+  width: 100%;
+  justify-content: flex-end;
+}
+.zodiac:not(.portrait-mode, .watch-mode):not([data-phase='lobby']) #tableView .game-layout {
+  height: clamp(400px, min(46vw, calc(100dvh - 259px)), 820px);
+}
+.zodiac #tableView .spectator-toolbar {
+  gap: 12px;
+  align-items: center;
+}
+.zodiac #tableView #railToggle {
+  margin-left: auto;
+}
+.zodiac #tableView #perspectiveLabel {
+  font-size: 12px;
+  color: var(--muted);
+}
+.zodiac:not(.portrait-mode, .watch-mode) #tableView #perspectiveLabel {
+  display: inline !important;
+}
+.zodiac .studio-dialog [hidden],
+.zodiac #tableView [hidden],
+.zodiac #agentsView [hidden] {
+  display: none !important;
+}
+@media (max-width: 1150px) {
+  .zodiac .side-nav .nav-item {
+    padding: 0 8px;
+  }
+  .zodiac .sidebar .nav-item span {
+    display: none;
+  }
+  .zodiac #tableView .heading-actions button {
+    font-size: 12px;
+    padding: 7px 10px;
+  }
+  .zodiac:not(.portrait-mode, .watch-mode) #tableView > .page-heading {
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .zodiac #tableView .page-heading h1 {
+    font-size: 25px;
+  }
+  .zodiac:not(.watch-mode, .portrait-mode) .sidebar {
+    gap: 12px;
+  }
+}
+@media (max-width: 950px) {
+  .zodiac:not(.portrait-mode, .watch-mode) #tableView .game-layout {
+    grid-template-columns: 100%;
+    height: clamp(360px, 54vw, 505px);
+  }
+  .zodiac:not(.portrait-mode, .watch-mode) #tableView #spectatorRail {
+    grid-area: auto;
+    position: fixed;
+    inset: auto 0 0;
+    width: 100%;
+    height: 46dvh;
+    z-index: 50;
+    border-radius: 18px 18px 0 0;
+    border: 1px solid #444b75;
+    box-shadow: 0 -10px 45px #0203119e;
+  }
+  .zodiac:not(.portrait-mode, .watch-mode) .sidebar {
+    height: auto;
+    padding: 8px 3%;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .zodiac .sidebar .side-nav {
+    flex-basis: 100%;
+    order: 3;
+    justify-content: space-between;
+    gap: 2px;
+  }
+  .zodiac .sidebar .side-nav .nav-item {
+    padding: 0 5px;
+    font-size: 12px;
+    flex: 1;
+    justify-content: center;
+  }
+  .zodiac #tableView .mobile-record-toggle,
+  .zodiac #mobileRecordToggle {
+    display: none !important;
+  }
+  .zodiac .sidebar-bottom {
+    margin-left: auto;
+  }
+  .zodiac:not(.watch-mode, .portrait-mode) #tableView #perspectiveLabel {
+    display: none !important;
+  }
+  .zodiac #tableView #spectatorRail .rail-close {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+}
+@media (max-width: 680px) {
+  .zodiac #agentsView .agent-toolbar {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-top: 12px;
+  }
+  .zodiac #agentsView .agent-toolbar > div,
+  .zodiac #agentsView :is(#testAllBtn, #hostDiagnostics) {
+    grid-column: 1/-1;
+  }
+  .zodiac #agentsView #hostDiagnostics:not([hidden]) {
+    order: 1;
+  }
+  .zodiac #tableView #copyRoomBtn,
+  .zodiac #tableView #perspectiveLabel {
+    display: none !important;
+  }
+  .zodiac .sidebar .side-nav .nav-item {
+    padding: 0 2px;
+    font-size: clamp(10px, 2.9vw, 12px);
+    height: 30px;
+  }
+  .zodiac .sidebar .brand strong {
+    font-size: 16px;
+  }
+  .zodiac .sidebar .brand > svg {
+    width: 31px;
+    height: 31px;
+  }
+  .zodiac .sidebar .brand span {
+    font-size: 8px;
+  }
+  .zodiac:not(.portrait-mode, .watch-mode) #tableView > .page-heading {
+    padding: 0;
+  }
+  .zodiac:not(.portrait-mode, .watch-mode) #tableView .page-heading > div:first-child {
+    display: none;
+  }
+  .zodiac:not(.portrait-mode, .watch-mode) #tableView {
+    gap: 7px;
+  }
+  .zodiac:not(.portrait-mode, .watch-mode) #tableView .page-heading .heading-actions {
+    justify-content: center;
+    margin: 4px 0 0;
+    gap: 5px;
+  }
+  .zodiac:not(.portrait-mode, .watch-mode)
+    #tableView
+    .heading-actions
+    :is(button, #portraitBtn, #recordStart, #startBtn) {
+    padding: 6px;
+    min-height: 32px;
+    white-space: nowrap;
+    font-size: 12px;
+    flex: auto;
+  }
+  .zodiac:not(.portrait-mode, .watch-mode)
+    #tableView
+    .heading-actions
+    :is(#recordStart, #startBtn) {
+    flex-basis: 45%;
+    order: 2;
+  }
+  .zodiac:not(.portrait-mode, .watch-mode) #tableView .game-layout {
+    height: clamp(390px, min(140vw, calc(100dvh - 273px)), 690px) !important;
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .zodiac #tableView .spectator-toolbar {
+    gap: 5px;
+    flex-wrap: wrap;
+  }
+  .zodiac #tableView #audioSettings,
+  .zodiac #tableView #railToggle {
+    padding: 5px 7px;
+    font-size: 11px;
+  }
+  .zodiac #tableView .table-panel > .panel-head {
+    padding: 5px 10px;
+  }
+  .zodiac #tableView #actionPanel {
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 5px 10px;
+  }
+  .zodiac #tableView #actionPanel.compact-status .auto-summary {
+    display: none;
+  }
+  .zodiac #tableView #actionPanel .api-wait-actions {
+    display: flex;
+    gap: 4px;
+  }
+  .zodiac #tableView #actionPanel .api-wait-actions button {
+    font-size: 11px;
+    padding: 5px;
+  }
+  .zodiac #tableView .z-state {
+    font-size: 10px;
+  }
+  .zodiac .studio-dialog {
+    padding: 18px;
+  }
+  .zodiac #reviewContent .review-cast,
+  .zodiac #bulkSeats {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .zodiac #recordingList .recording-item {
+    padding: 12px;
+    gap: 6px;
+  }
+  .zodiac #recordingList .recording-item > span {
+    flex-basis: 78%;
+    font-size: 12px;
+  }
+  .zodiac .studio-dialog form {
+    gap: 6px;
+  }
+  .zodiac .studio-dialog form button {
+    padding: 9px;
+    font-size: 12px;
+  }
+}

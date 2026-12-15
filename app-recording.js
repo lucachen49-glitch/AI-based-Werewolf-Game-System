@@ -11,15 +11,17 @@ function renderVoiceControls() {
   renderEffectsControls();
   effects?.sync();
   renderMusicControls();
-  music?.setTrack(
-    NightfallAudio.storyMusic({
-      size,
-      story: typeof sessionStory === 'undefined' ? null : sessionStory,
-      phase: game.phase,
-    }),
-  );
-  music?.sync();
-  const supported = speechAvailable(),
+  if (!Zodiac)
+    music?.setTrack(
+      NightfallAudio.storyMusic({
+        size,
+        story: typeof sessionStory === 'undefined' ? null : sessionStory,
+        phase: game.phase,
+      }),
+    );
+  // Zodiac fades run on the music clock, independent of seat redraws.
+  if (!Zodiac) music?.sync();
+  const supported = !Zodiac && speechAvailable(),
     rules = narration?.kind === 'rules';
   $('voiceBtn').disabled = !supported;
   $('voiceBtn').setAttribute('aria-pressed', String(voiceEnabled && supported));
@@ -253,6 +255,7 @@ async function waitForSpeechDecision(failure) {
   return new Promise((resolve) => {
     speechFailure = { ...failure, resolve };
     paused = true;
+    if (typeof recordingSetPauseReason === 'function') recordingSetPauseReason('game', true);
     effects?.pause(true);
     music?.pause(true);
     document.body.classList.add('presentation-paused');
@@ -474,6 +477,7 @@ function speakNatural(text, { kind, seat, profile }) {
 }
 
 function toggleDialogueVoice() {
+  if (Zodiac) return;
   voiceEnabled = !voiceEnabled;
   voiceMessage = '';
   if (!voiceEnabled && narration && ['dialogue', 'replay'].includes(narration.kind))
@@ -483,6 +487,7 @@ function toggleDialogueVoice() {
 }
 
 async function replaySpeech(id, byIndex = false) {
+  if (Zodiac) return;
   const line = byIndex ? transcript[id] : transcript.findLast((l) => l.id === id);
   if (!line) return;
   if (busy && !paused) togglePause();
@@ -497,11 +502,11 @@ function ruleSections(room) {
     ],
     [
       '夜间技能',
-      `${room === 12 ? '守卫、狼人、预言家、女巫' : '狼人、预言家、女巫'}依次秘密行动。狼人分别独立选择狼刀目标，可选择任意存活玩家或弃权，首轮一致则定刀，否则参考队友首轮选择再投，按有效票多数决定，平票随机；预言家只能查验其他存活且未经查验的玩家。女巫解药和毒药各一瓶，每晚只能用一瓶，仅首夜可自救，解药用尽后看不到狼刀。`,
+      `${room === 12 ? '守卫、狼人、预言家、女巫' : '狼人、预言家、女巫'}依次秘密行动。狼人分别独立选择狼刀目标，可选择任意存活玩家或弃权，首轮一致则定刀，否则参考队友首轮选择再投，取有效票最高者，平票随机，均弃权则空刀。例如一票选择 3 号、其余弃权时，目标为 3 号。预言家可放弃查验或查验其他存活且未经查验的玩家。女巫解药和毒药各一瓶，每晚只能用一瓶，仅首夜可自救，解药用尽后看不到狼刀。`,
     ],
     [
       '白天与平票',
-      '天亮公布出局席位，不公开身份。仅一人夜死时从其下一位存活玩家开始，否则随机起点，顺时针发言，再公开投票，不可自投。平票候选人进行 PK 发言，其他存活玩家只能投给候选人。仅当全体存活玩家都是候选人时，候选人才可互投。再次平票或全员弃票则无人出局，进入下一夜。',
+      '天亮公布出局席位，不公开身份。仅一人夜死时从其下一位存活玩家开始，否则随机起点，顺时针发言，再公开投票，不可自投，可以弃票。无投票资格不计作弃票。平票候选人进行 PK 发言，其他存活玩家只能投给候选人。仅当全体存活玩家都是候选人时，候选人才可互投。再次平票或全员弃票则无人出局，进入下一夜。',
     ],
     ...(room === 12
       ? [
@@ -517,7 +522,7 @@ function ruleSections(room) {
     ],
     [
       '自动观战',
-      '配置完成后点击开始，系统全自动执行规则。玩家对白依次语音播放，可暂停、重播或关闭对白语音；点击人物可筛选完整发言记录。',
+      '点击头像查看完整发言和投票。猜狼视角隐藏夜间秘密，上帝视角展示身份与行动。录制时保留文字、音效与音乐。连续三轮无人出局将暂停，可继续三轮观察或选择无胜方结束。',
     ],
   ];
 }
@@ -532,6 +537,7 @@ function rulesHTML(room) {
 }
 
 function playRuleAudio(room) {
+  if (Zodiac) return Promise.resolve(false);
   stopNarration();
   voiceMessage = '';
   if (!BOARDS[room] || typeof globalThis.Audio !== 'function') {
@@ -614,7 +620,7 @@ function openRulesIntro() {
   $('narratedRuleSections').innerHTML = rulesHTML(size);
   $('rulesBackdrop').classList.remove('hidden');
   $('closeRulesIntro').focus();
-  readRules(size);
+  if (!Zodiac) readRules(size);
 }
 
 function closeRulesIntro() {

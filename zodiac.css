@@ -1,0 +1,1024 @@
+:root {
+  --bg: #080b1a;
+  --bg2: #131832;
+  --panel: #11162b;
+  --panel2: #1a2141;
+  --line: #303957;
+  --text: #f8f8ff;
+  --muted: #9ba9cb;
+  --soft: #ced5f3;
+  --teal: #7debdc;
+  --teal2: #79adff;
+  --gold: #ffda87;
+  --radius: 16px;
+  --violet: #bba5ff;
+  color-scheme: dark;
+}
+body.zodiac {
+  background: radial-gradient(ellipse at 42% 0, #21224a70, transparent 65%), var(--bg);
+  font:
+    14px/1.5 'Microsoft YaHei UI',
+    'PingFang SC',
+    sans-serif;
+  color: var(--text);
+}
+.zodiac
+  :is(
+    .ambient,
+    .side-rule-card,
+    .topbar,
+    .table-legend,
+    .bottom-grid,
+    .voice-status,
+    .voice-settings,
+    .agent-voice,
+    .replay-btn,
+    .avatar-edit,
+    .rule-toggle,
+    .live-chip,
+    .table-scroll-hint,
+    #narratorBtn,
+    #voiceBtn,
+    #readRulesBtn,
+    #modalReadRulesBtn,
+    #rulesVoiceStatus,
+    .table-ring,
+    .table-center,
+    .table-glow,
+    .auto-stages,
+    .progress-track,
+    .stage-progress,
+    #perspectiveLabel,
+    .personality-settings [hidden]
+  ) {
+  display: none !important;
+}
+.zodiac :is(.hidden, [hidden]) {
+  display: none !important;
+}
+.zodiac .app-shell {
+  display: block;
+  width: 100%;
+  max-width: none;
+  min-height: 100dvh;
+  background: none;
+}
+.zodiac:not(.watch-mode):not(.portrait-mode) .sidebar {
+  position: static;
+  display: flex;
+  align-items: center;
+  gap: clamp(16px, 4vw, 72px);
+  height: 74px;
+  min-height: 0;
+  width: 100%;
+  padding: 0 max(3vw, calc((100vw - 1580px) / 2));
+  background: #0c1022;
+  border: 0;
+  border-bottom: 1px solid #34395b;
+  flex-direction: row;
+}
+.zodiac .brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  color: var(--gold);
+  flex: none;
+}
+.zodiac .brand strong {
+  font-size: 18px;
+  color: #fff;
+  letter-spacing: 1px;
+}
+.zodiac .brand span {
+  color: #aba9d9;
+  font: 600 9px/1.4 Arial;
+  letter-spacing: 2px;
+  display: block;
+}
+.zodiac .side-nav {
+  display: flex;
+  flex-direction: row;
+  gap: 6px;
+  margin: 0;
+  align-items: center;
+  border: 0;
+  flex: 1;
+}
+.zodiac .nav-item {
+  width: auto;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 18px;
+  background: none;
+  border: 1px solid transparent;
+  color: #a9b2d6;
+  white-space: nowrap;
+  font-size: 14px;
+  border-radius: 10px;
+  margin: 0;
+}
+.zodiac .nav-item span {
+  color: inherit;
+}
+.zodiac .nav-item:hover,
+.zodiac .nav-item.active {
+  color: #efedff;
+  background: #28284e;
+  border-color: #484375;
+  box-shadow: none;
+}
+.zodiac .nav-item.active span {
+  color: var(--violet);
+}
+.zodiac .sidebar-bottom {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex: none;
+}
+.zodiac .tiny-link {
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+}
+.zodiac:not(.watch-mode):not(.portrait-mode) .workspace {
+  padding: 0;
+  width: 94%;
+  max-width: 1580px;
+  margin: 0 auto;
+}
+.zodiac:not(.watch-mode):not(.portrait-mode) .content {
+  padding: 0 0 25px;
+  max-width: none;
+  margin: 0;
+  width: 100%;
+}
+.zodiac:not(.watch-mode):not(.portrait-mode) #tableView {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.zodiac:not(.watch-mode):not(.portrait-mode) .page-heading {
+  margin: 0;
+  padding: 26px 0 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.zodiac .page-heading h1 {
+  font-size: clamp(25px, 2.4vw, 40px);
+  font-weight: 900;
+  color: white;
+  letter-spacing: 1px;
+  line-height: 1.3;
+  margin: 4px 0;
+}
+.zodiac .page-heading h1 em {
+  color: var(--violet);
+  font-style: normal;
+}
+.zodiac .page-heading p {
+  font-size: 13px;
+  color: var(--muted);
+  margin: 0;
+}
+.zodiac .heading-actions {
+  gap: 8px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.zodiac :is(.kicker, .panel-kicker, .modal-kicker, .card-eyebrow) {
+  color: #aaa2ef;
+  font:
+    700 10px/1.5 Arial,
+    sans-serif;
+  letter-spacing: 2px;
+}
+.zodiac
+  :is(
+    .panel,
+    .agent-card,
+    .modal,
+    .personality-settings,
+    .agent-toolbar,
+    .manor-portrait-preview,
+    .recording-panel,
+    .portrait-api-dialog,
+    .topics,
+    .portrait-api-bar
+  ) {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: none;
+  color: var(--text);
+}
+.zodiac
+  :is(
+    .round-btn,
+    .secondary-btn,
+    .recording-item button,
+    .topics button,
+    .recording-item a,
+    .portrait-api-bar button,
+    .config-btn,
+    .icon-btn
+  ) {
+  background: #1b2240;
+  color: #e1e6ff;
+  border: 1px solid #384265;
+  box-shadow: none;
+  border-radius: 9px;
+  line-height: 1.4;
+}
+.zodiac .heading-actions :is(button, .recording-toggle) {
+  font-size: 13px;
+  white-space: nowrap;
+  min-height: 40px;
+  padding: 9px 14px;
+}
+.zodiac :is(.primary-btn, #startBtn) {
+  background: linear-gradient(110deg, #bba5ff, #9d91fc);
+  border: 0;
+  color: #13132a;
+  box-shadow: 0 5px 24px #805aff29;
+  font-weight: 800;
+  border-radius: 10px;
+}
+.zodiac #startBtn {
+  padding-inline: 24px;
+  font-size: 15px;
+}
+.zodiac :is(button, a).secondary-btn:hover,
+.zodiac button:not(.seat-profile, .portrait-seat):hover:not(:disabled) {
+  border-color: #9a88ef;
+  filter: brightness(1.15);
+}
+.zodiac :is(button, select, a, input, textarea):focus-visible {
+  outline: 2px solid #92e9ff;
+  outline-offset: 2px;
+}
+.zodiac :is(select, textarea, input:not([type='range'], [type='checkbox'])) {
+  background: #0c1126;
+  border: 1px solid #39446a;
+  color: #f2f2ff;
+  border-radius: 8px;
+}
+.zodiac :is(.spectator-toolbar, .table-tools) select {
+  padding: 6px 9px;
+  font-size: 13px;
+}
+.zodiac .recording-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--soft);
+}
+.zodiac input {
+  accent-color: #a294fc;
+}
+.zodiac #recordingSupport:empty {
+  display: none;
+}
+.zodiac:not(.portrait-mode):not(.watch-mode) .recording-links {
+  order: 8;
+  display: flex;
+  margin: 0;
+  padding: 0;
+  gap: 12px;
+  align-items: start;
+}
+.zodiac .recording-panel {
+  flex: 1;
+  padding: 10px 15px;
+  min-width: 0;
+}
+.zodiac
+  :is(.recording-panel summary, .recording-item, .latest-recording-playback, .recording-links a) {
+  color: #b3bee5;
+}
+.zodiac .recording-item {
+  background: none;
+  border-color: var(--line);
+}
+.zodiac
+  :is(
+    .game-layout,
+    .status-strip,
+    .action-panel,
+    .spectator-toolbar,
+    .page-heading,
+    .sidebar,
+    .table-panel,
+    .panel-head
+  ) {
+  box-shadow: none;
+}
+.zodiac:not(.watch-mode):not(.portrait-mode) .status-strip {
+  display: none;
+}
+.zodiac:not(.watch-mode):not(.portrait-mode) .spectator-toolbar {
+  background: none;
+  padding: 0;
+  border: 0;
+  gap: 12px;
+  min-height: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  margin: 0;
+  color: #aab5d6;
+  font-size: 13px;
+}
+.zodiac .spectator-toolbar .round-btn[aria-pressed='true'] {
+  color: #a6e6e5;
+  border-color: #304861;
+  background: #172840;
+}
+.zodiac .spectator-toolbar label,
+.zodiac .spectator-toolbar output,
+.zodiac .speed-control {
+  color: var(--muted);
+}
+.zodiac:not(.portrait-mode):not(.watch-mode) #railToggle {
+  margin-left: auto;
+}
+.zodiac .action-panel {
+  padding: 10px 16px;
+  margin: 0;
+  min-height: 0;
+}
+.zodiac .auto-summary h3 {
+  font-size: 15px;
+  margin: 2px 0;
+  color: #eeefff;
+}
+.zodiac .auto-summary .panel-kicker {
+  display: none;
+}
+.zodiac .auto-summary p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.zodiac:not(.watch-mode, .portrait-mode) .game-layout {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) clamp(255px, 21vw, 342px);
+  grid-template-rows: 1fr 1fr;
+  gap: 12px 16px;
+  margin: 0;
+  align-items: stretch;
+  min-height: 0;
+  height: clamp(490px, 38vw, 680px);
+}
+.zodiac.rail-collapsed:not(.watch-mode, .portrait-mode) .game-layout {
+  grid-template-columns: minmax(0, 1fr);
+  height: clamp(500px, 44vw, 720px);
+}
+.zodiac:not(.watch-mode, .portrait-mode) .table-panel {
+  grid-area: 1/1/3/2;
+  min-height: 0;
+  min-width: 0;
+  max-height: none;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+.zodiac:not(.watch-mode, .portrait-mode) #observerRail,
+.zodiac:not(.watch-mode, .portrait-mode) #spectatorRail {
+  grid-area: 1/2;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: none;
+  height: auto;
+  width: auto;
+  overflow: hidden;
+  gap: 0;
+  position: relative;
+  inset: auto;
+  margin: 0;
+  padding: 0;
+}
+.zodiac:not(.watch-mode, .portrait-mode) #spectatorRail {
+  grid-area: 2/2;
+}
+.zodiac.rail-collapsed:not(.watch-mode, .portrait-mode) :is(#spectatorRail, #observerRail) {
+  display: none !important;
+}
+.zodiac:not(.portrait-mode, .watch-mode) .observer-rail .observer-panel:first-child {
+  display: none;
+}
+.zodiac .observer-panel {
+  min-height: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.zodiac .panel-head,
+.zodiac .panel-head.compact {
+  background: none;
+  border-bottom: 1px solid #2a3052;
+  min-height: 0;
+  padding: 13px 17px;
+  margin: 0;
+  display: flex;
+  align-items: center;
+  flex: none;
+  justify-content: space-between;
+}
+.zodiac .panel-head h2 {
+  font-size: 16px;
+  color: #ebedff;
+  margin: 0;
+}
+.zodiac .panel-head .panel-kicker {
+  font-size: 9px;
+}
+.zodiac .table-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.zodiac .seat-count {
+  color: #b3eae5;
+  background: none;
+  border: 0;
+}
+.zodiac :is(.observer-viewport, .records-viewport) {
+  min-height: 0;
+  flex: 1;
+  height: auto;
+  max-height: none;
+  overflow: auto;
+  scrollbar-color: #3b4160 transparent;
+}
+.zodiac
+  :is(
+    .record-entry,
+    .narrator-record,
+    .feed-item,
+    .commentary-caption,
+    .speech-filters,
+    .record-empty,
+    .api-wait-actions
+  ) {
+  background: none;
+  color: var(--muted);
+  border-color: #303859;
+}
+.zodiac .commentary-caption {
+  background: #212746;
+  margin: 10px 12px;
+  border-radius: 10px;
+  padding: 11px;
+  overflow: auto;
+  max-height: 42%;
+  flex: none;
+}
+.zodiac
+  :is(.record-entry, .narrator-record, .commentary-caption, .feed-item, .agent-card, .rule-section)
+  p {
+  color: #ced5f3;
+}
+.zodiac
+  :is(
+    .commentary-caption .caption-label,
+    .narrator-mark,
+    .record-entry b,
+    .agent-card h3,
+    .rule-section h3
+  ) {
+  color: #c5b3ff;
+}
+.zodiac .speech-filters {
+  padding: 8px 14px;
+}
+.zodiac .rail-close {
+  background: none;
+  color: var(--muted);
+  border-color: var(--line);
+}
+.zodiac:not(.watch-mode, .portrait-mode) .table-panel > .panel-head {
+  padding: 10px 18px;
+  flex: none;
+}
+.zodiac:not(.watch-mode, .portrait-mode) .table-panel > .panel-head > div:first-child {
+  display: flex;
+  align-items: center;
+  flex-direction: row-reverse;
+  gap: 12px;
+}
+.zodiac:not(.portrait-mode) #tableStage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: block;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+.zodiac:not(.portrait-mode) #tableViewport {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  min-height: 0;
+  overflow: hidden;
+  display: block;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+}
+.zodiac:not(.portrait-mode) #tableScene {
+  container-type: size;
+  isolation: isolate;
+  position: relative;
+  display: block;
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  max-height: none;
+  aspect-ratio: auto;
+  border-radius: 0;
+  background: #17183b;
+  box-shadow: none;
+  border: 0;
+  overflow: hidden;
+}
+.zodiac #tableScene:before,
+.zodiac #tableScene:after,
+.zodiac #playersGrid:before,
+.zodiac #playersGrid:after {
+  display: none;
+}
+.zodiac #tableScene .manor-room-art {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.7;
+  filter: saturate(1.15);
+  z-index: -1;
+  transition: filter 0.5s;
+}
+.zodiac[data-phase='night'] #tableScene .manor-room-art {
+  filter: saturate(0.8) brightness(0.62);
+}
+.zodiac #playersGrid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-rows: 1fr 14% 1fr;
+  gap: 0 1.05cqw;
+  position: absolute;
+  inset: 4.5cqh 2.6cqw;
+  width: auto;
+  height: auto;
+  pointer-events: auto;
+  align-items: center;
+}
+.zodiac .star-player {
+  position: relative;
+  grid-column: var(--slot);
+  grid-row: var(--lane);
+  width: 100%;
+  height: 100%;
+  max-width: 32cqh;
+  justify-self: center;
+  min-height: 0;
+  border-radius: clamp(10px, 1.1cqw, 18px);
+  box-shadow:
+    0 7px 16px #05091880,
+    0 0 0 1.5px color-mix(in srgb, var(--star), transparent 33%);
+  background: #10142b;
+  isolation: isolate;
+  transition:
+    box-shadow 0.25s,
+    transform 0.25s;
+}
+.zodiac #tableScene .star-player .seat-profile {
+  all: unset;
+  cursor: pointer;
+  display: flex;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  position: relative;
+  overflow: hidden;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-end;
+}
+.zodiac #tableScene .star-player .player-avatar,
+.zodiac #tableScene .star-player .player-avatar img {
+  all: unset;
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 50% 32%;
+  display: block;
+}
+.zodiac #tableScene .star-player .player-avatar {
+  height: 100%;
+  font-size: 48px;
+  color: var(--star);
+  text-align: center;
+}
+.zodiac #tableScene .star-player .player-avatar:after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(transparent 43%, #090e2040 55%, #090e20 88%);
+}
+.zodiac .z-name,
+.zodiac .z-state {
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.55cqw;
+  color: #fff;
+  white-space: nowrap;
+  line-height: 1.25;
+}
+.zodiac .z-name {
+  font-size: clamp(12px, 1.6cqw, 23px);
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  text-shadow: 0 1px 4px #020316;
+}
+.zodiac .z-name small {
+  font-size: clamp(10px, 1.08cqw, 15px);
+  letter-spacing: 0;
+  color: #e1e5ff;
+  font-weight: 500;
+}
+.zodiac .z-state {
+  font-size: clamp(10px, 1.12cqw, 15px);
+  color: var(--star);
+  height: 17%;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+}
+.zodiac .z-state .player-role {
+  font-size: inherit;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: #d7dfff;
+  letter-spacing: 0;
+}
+.zodiac .z-state .role-wolf {
+  color: #ff8d9e;
+}
+.zodiac .z-state b {
+  font-size: 10px;
+  letter-spacing: 0;
+}
+.zodiac .z-no,
+.zodiac .z-glyph {
+  position: absolute;
+  left: 5%;
+  top: 4%;
+  display: grid;
+  place-content: center;
+  width: clamp(19px, 2.4cqw, 35px);
+  aspect-ratio: 1;
+  color: white;
+  font: italic 900 clamp(12px, 1.44cqw, 22px) Arial;
+  border-radius: 8px;
+  background: #10162dee;
+  border: 1px solid #ffffff50;
+}
+.zodiac .z-glyph {
+  font-style: normal;
+  left: auto;
+  right: 5%;
+  background: #10142ba8;
+  color: white;
+  font-family: 'Segoe UI Symbol', sans-serif;
+}
+.zodiac .star-player:is(.acting, .speaking, .winner-seat, :focus-within, :hover) {
+  box-shadow:
+    0 0 0 3px #ffdf91,
+    0 0 22px #ffba51a3;
+  transform: translateY(-3px);
+}
+.zodiac .star-player.dead .player-avatar {
+  filter: grayscale(0.9) brightness(0.58);
+}
+.zodiac .star-player .seat-overlay {
+  position: absolute;
+  inset: auto 3% 34%;
+  max-width: 94%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  margin: 0;
+  transform: none;
+  pointer-events: none;
+}
+.zodiac .star-player :is(.vote-hint, .vote-count, .elimination-mark) {
+  display: inline-block;
+  position: static;
+  transform: none;
+  padding: 2px 5px;
+  font-size: clamp(10px, 1.15cqw, 14px);
+  line-height: 1.25;
+  background: #111831ed;
+  border-radius: 5px;
+  color: #ffe5a8;
+  white-space: normal;
+}
+.zodiac .star-player .elimination-mark {
+  position: absolute;
+  top: 49%;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+.zodiac .stage-mid {
+  position: absolute;
+  inset: 43% 3%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2cqw;
+  background: linear-gradient(90deg, transparent, #0d1135d9 35% 65%, transparent);
+  font-size: clamp(10px, 1.18cqw, 16px);
+  color: #d3ddff;
+  letter-spacing: 0.15em;
+}
+.zodiac .stage-mid b {
+  color: var(--gold);
+  font-size: clamp(13px, 1.55cqw, 21px);
+  letter-spacing: 0.22em;
+}
+.zodiac .stage-mid b:before,
+.zodiac .stage-mid b:after {
+  content: '✦';
+  padding: 0 1.6cqw;
+}
+.zodiac #speechBubble {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  width: max-content;
+  min-width: 40%;
+  max-width: 92%;
+  padding: 8px 20px;
+  text-align: center;
+  border-radius: 12px;
+  background: #101532fa;
+  border: 1px solid #9898ef;
+  color: white;
+  z-index: 12;
+}
+.zodiac #speechBubble p {
+  font-size: clamp(14px, 1.3vw, 21px);
+  line-height: 1.5;
+  color: white;
+  white-space: normal;
+}
+.zodiac #speechBubble:after {
+  display: none;
+}
+.zodiac
+  :is(
+    .agent-fields,
+    .agent-head,
+    .agent-field,
+    .agent-foot,
+    .agent-reasoning,
+    .rule-section,
+    .win-side,
+    .win-card,
+    .rules-modal,
+    .modal .key-storage-note,
+    .humor-label,
+    .connection-state,
+    .agent-toolbar,
+    .speech-filters,
+    .personality-settings .humor-scale,
+    .modal label,
+    .agent-meta,
+    .rule-foot,
+    .rule-sections,
+    .agent-card .personality-preview,
+    .manor-portrait-preview,
+    .agent-grid .agent-card
+  ) {
+  background-color: transparent;
+  color: var(--soft);
+  border-color: var(--line);
+}
+.zodiac .agent-grid .agent-card,
+.zodiac .win-card {
+  background: linear-gradient(145deg, #1b2043, #101329);
+}
+.zodiac .agent-card .agent-avatar,
+.zodiac #manorPortraitPreview img {
+  width: 72px;
+  height: 72px;
+  object-fit: cover;
+  border-radius: 14px;
+}
+.zodiac .agent-avatar img {
+  width: 100%;
+  height: 100%;
+}
+.zodiac .agent-card .personality-preview {
+  min-height: 50px;
+  font-size: 13px;
+  line-height: 1.7;
+}
+.zodiac .agent-field strong,
+.zodiac .rule-section h3,
+.zodiac .modal h2,
+.zodiac .modal h3,
+.zodiac .agent-head h3,
+.zodiac .win-side b {
+  color: #f0f1ff;
+}
+.zodiac .agent-card .agent-foot .config-btn {
+  width: 100%;
+}
+.zodiac .modal-backdrop,
+.zodiac .topics::backdrop {
+  background: #020617be;
+  backdrop-filter: blur(6px);
+}
+.zodiac .topics {
+  width: min(680px, 94vw);
+  max-height: 85dvh;
+  overflow: auto;
+  padding: 24px;
+}
+.zodiac .topics form {
+  float: right;
+}
+.zodiac .topics button {
+  padding: 7px 12px;
+}
+.zodiac .topics a {
+  color: var(--teal);
+}
+.zodiac .topics strong {
+  display: block;
+  margin: 10px 0;
+  color: var(--violet);
+}
+.zodiac .topics p {
+  line-height: 1.65;
+  color: var(--soft);
+}
+.zodiac .topics article {
+  border-top: 1px solid var(--line);
+  margin-top: 18px;
+  padding: 14px 0;
+}
+.zodiac .topics h3 {
+  margin: 0 0 14px;
+}
+
+.zodiac #manorPortraitPreview {
+  float: left;
+  margin: 0 16px 10px 0;
+  padding: 0;
+  background: none;
+  border: none;
+  display: block;
+  width: 72px;
+  height: 72px;
+}
+.zodiac #modalSubtitle {
+  font-size: 13px;
+  line-height: 1.6;
+  max-width: 94%;
+  margin-bottom: 20px;
+}
+.zodiac #modalBackdrop .form-row {
+  clear: both;
+}
+.zodiac .modal-close,
+.zodiac .modal .key-row button {
+  background: #232c50;
+  color: #dee2ff;
+  border-color: #575987;
+  border-radius: 8px;
+}
+.zodiac:is(.watch-mode, .portrait-mode)
+  #tableView
+  :is(
+    .page-heading,
+    .panel-head,
+    .fullscreen-caption,
+    .spectator-toolbar,
+    .table-panel,
+    .observer-rail,
+    .spectator-rail
+  ) {
+  background: #10162e;
+  border-color: var(--line);
+  color: var(--soft);
+}
+.zodiac:is(.watch-mode, .portrait-mode) #tableView .spectator-toolbar {
+  padding: 4px 12px;
+}
+.zodiac:is(.watch-mode, .portrait-mode) #tableView .heading-actions {
+  max-width: 100%;
+}
+.zodiac :is(.modal, .agent-card) label {
+  font-size: 13px;
+}
+
+.zodiac .modal .personality-settings {
+  padding: 14px 16px;
+}
+.zodiac #showKey {
+  background: #252e53;
+  color: #ced5f3;
+}
+.zodiac .latest-recording-playback {
+  background: #1b2240;
+  border-color: #384265;
+  color: #c2cef1;
+}
+.zodiac .scene-effect .deal-label {
+  background: #161b40f5;
+  border: 1px solid #9184f0;
+  border-radius: 14px;
+  color: white;
+  font-family: inherit;
+}
+.zodiac:not(.portrait-mode) .scene-effect .deal-label {
+  top: 50%;
+  padding: 6px 18px;
+}
+.zodiac .scene-effect .deal-label small,
+.zodiac .phase-cinematic small {
+  color: #babfee;
+}
+.zodiac .scene-effect :is(.deal-card, .reveal-back) {
+  border-color: #bcaaff;
+  outline-color: #8178d9;
+  background: repeating-linear-gradient(135deg, #262862 0 6px, #303171 6px 12px);
+  color: #ffda87;
+  border-radius: 8px;
+}
+.zodiac .scene-effect .reveal-front {
+  background: #161b40;
+  border-color: #9f98de;
+  border-radius: 8px;
+}
+.zodiac .phase-cinematic {
+  justify-content: center;
+  background: linear-gradient(90deg, transparent, #101636f5 12% 88%, transparent);
+  border-color: #aaa2ef;
+  color: #f8f8ff;
+}
+.zodiac .phase-cinematic strong {
+  font-family: inherit;
+}
+.zodiac .phase-cinematic > span {
+  color: var(--gold);
+}
+.zodiac #portraitFrame .deal-card {
+  width: 8cqw;
+  height: 11cqw;
+}
+.zodiac #portraitFrame .deal-card i {
+  font-size: 5cqw;
+}
+.zodiac #portraitFrame .deal-card b {
+  font-size: 1.7cqw;
+}
+.zodiac #portraitFrame .reveal-back {
+  gap: 1cqw;
+}
+.zodiac .rule-section p,
+.zodiac .agent-card .agent-reasoning {
+  font-size: 13px;
+  line-height: 1.7;
+}

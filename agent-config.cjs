@@ -194,7 +194,27 @@ function createAgentConfigStore(file = configPath, { protectSecretImpl = protect
           if (!profile || typeof profile !== 'object' || Array.isArray(profile))
             throw new AgentConfigError(400, 'INVALID_AGENT_CONFIG', '席位配置格式不正确。');
           const previous = loaded?.profiles[i] || {};
-          const { hasKey, hasVoiceKey, clearKey, clearVoiceKey, ...next } = profile;
+          const { hasKey, hasVoiceKey, clearKey, clearVoiceKey, copyKeyFrom, ...next } = profile;
+          // Resolve saved keys only inside the encrypted store, using the pre-save snapshot.
+          if (copyKeyFrom !== undefined) {
+            const src = Number.isInteger(copyKeyFrom) && loaded?.profiles[copyKeyFrom - 1];
+            if (
+              !src?.key ||
+              !next.endpoint ||
+              !credentialEndpoint(next.endpoint, 'agent') ||
+              credentialEndpoint(src.endpoint, 'agent') !==
+                credentialEndpoint(next.endpoint, 'agent') ||
+              next.key ||
+              clearKey ||
+              next.rememberKey === false
+            )
+              throw new AgentConfigError(
+                409,
+                'PROFILE_CHANGED',
+                '来源密钥或接口已变更，请重新检查。',
+              );
+            next.key = src.key;
+          }
           for (const [field, remember, clear, revision] of [
             ['key', 'rememberKey', clearKey, 'keyRevision'],
             ['voiceKey', 'rememberVoiceKey', clearVoiceKey, 'voiceKeyRevision'],

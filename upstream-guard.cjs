@@ -39,10 +39,16 @@ function privateAddress(address) {
   }
   return true;
 }
-function blocked() {
+function isFakeIp(address) {
+  const ip = literalAddress(address);
+  return ip.startsWith('198.18.') || /^2001:2:(?:0:|:)/.test(ip);
+}
+function blocked(fake = false) {
   return Object.assign(
     Error(
-      '上游地址属于受限网络。本机模型需启用 NIGHTFALL_ALLOW_LOCAL_UPSTREAM=1，局域网模型需单独允许其地址。',
+      fake
+        ? '地址位于代理虚拟网段（Fake-IP）。请使用 HTTPS 域名，保存嘉宾接口和密钥后重试，或让代理返回真实 IP。'
+        : '上游地址属于受限网络。本机模型需启用 NIGHTFALL_ALLOW_LOCAL_UPSTREAM=1，局域网模型需单独允许其地址。',
     ),
     { status: 400, code: 'UPSTREAM_PRIVATE_ADDRESS' },
   );
@@ -57,11 +63,13 @@ function connectionOptions(
   url,
   {
     allowLoopback = allowLocal(),
+    allowAgentFakeIp = false,
     privateUpstreams = process.env.NIGHTFALL_ALLOWED_PRIVATE_UPSTREAMS || '',
     lookup = dns.lookup,
   } = {},
 ) {
   const hostname = url.hostname.replace(/^\[|\]$/g, '');
+  const trustedDomain = allowAgentFakeIp && url.protocol === 'https:' && !net.isIP(hostname);
   const allowedPrivate = new Set(
     privateUpstreams
       .split(',')
@@ -76,13 +84,15 @@ function connectionOptions(
       return allowLoopback;
     return allowedPrivate.has(address);
   };
-  if (net.isIP(hostname) && !allowed(hostname)) throw blocked();
+  if (net.isIP(hostname) && !allowed(hostname)) throw blocked(isFakeIp(hostname));
   return {
     lookup(host, options, callback) {
       lookup(host, { ...options, all: true }, (error, addresses) => {
         if (error) return callback(error);
-        if (!addresses.length || addresses.some((item) => !allowed(item.address)))
-          return callback(blocked());
+        if (!addresses.length) return callback(blocked());
+        const restricted = addresses.filter((item) => !allowed(item.address));
+        if (restricted.some((item) => !isFakeIp(item.address))) return callback(blocked());
+        if (restricted.length && !(trustedDomain && host === hostname)) return callback(blocked(true));
         // These checked addresses are returned directly to the connecting socket.
         if (options.all) callback(null, addresses);
         else callback(null, addresses[0].address, addresses[0].family);

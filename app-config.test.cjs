@@ -309,8 +309,16 @@ test('批量连接测试最多两路并发、排队补位并同步结果，重�
     ok: true,
     json: async () => ({ choices: [{ message: { content: 'OK' } }] }),
   });
-  await vm.runInContext('testAll()', context);
+  const success = context.fetch;
+  let retries = 0;
+  context.fetch = (...args) => {
+    retries++;
+    return success(...args);
+  };
+  await vm.runInContext('testAll(true)', context);
+  assert.equal(retries, 1);
   assert.equal(vm.runInContext('profiles[2].connection', context), 'ok');
+  assert.equal(vm.runInContext('profiles[2].connectionError', context), '');
 });
 
 test('服务端仍有对局请求时停止批量连接并取消在途席位', async () => {

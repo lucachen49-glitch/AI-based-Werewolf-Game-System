@@ -3,8 +3,8 @@ let activeRecording = null,
   recordingPreparing = false,
   recordingConfigPause = null,
   recordingNotice = '';
-const recordingKey = 'nightfall-auto-record-v1';
 let autoRecording = false;
+const removedRecordings = new Set();
 const recordingTranscriptPendingKey = 'nightfall-recording-transcript-pending-v1';
 const recordingTranscriptOutbox = new Map();
 const recordingTranscriptUploads = new Map();
@@ -21,11 +21,15 @@ function recordingSetPauseReason(reason, value) {
   if (!session.pauseReasons) session.pauseReasons = new Set();
   const had = session.pauseReasons.has(reason);
   if (value && !had) {
-    if (!session.pauseReasons.size) session.timelinePausedAt = Date.now();
+    if (!session.pauseReasons.size) {
+      if (session.recorder?.state === 'recording') session.recorder.pause();
+      session.timelinePausedAt = Date.now();
+    }
     session.pauseReasons.add(reason);
   } else if (!value && had) {
     session.pauseReasons.delete(reason);
     if (!session.pauseReasons.size && session.timelinePausedAt) {
+      if (session.recorder?.state === 'paused') session.recorder.resume();
       session.pausedMs = (Number(session.pausedMs) || 0) + Date.now() - session.timelinePausedAt;
       session.timelinePausedAt = 0;
     }
@@ -64,13 +68,14 @@ function recordingTranscriptSavePending(id, entries) {
   }
 }
 function recordingTranscriptSync(id) {
+  if (removedRecordings.has(id)) return Promise.resolve();
   const current = recordingTranscriptUploads.get(id);
   if (current) return current;
   const changes = recordingTranscriptChanges(id);
   if (!changes.size) return Promise.resolve();
   const upload = (async () => {
     let queued = changes;
-    while (queued.size) {
+    while (queued.size && !removedRecordings.has(id)) {
       const batch = [...queued.values()].slice(0, recordingTranscriptBatchSize);
       await recordingRequest('/api/recordings/' + id + '/transcript', {
         method: 'PUT',
@@ -78,6 +83,7 @@ function recordingTranscriptSync(id) {
         signal: AbortSignal.timeout(10000),
         body: JSON.stringify({ entries: batch }),
       });
+      if (removedRecordings.has(id)) return;
       queued = recordingTranscriptChanges(id);
       for (const entry of batch)
         if (JSON.stringify(queued.get(entry.id)) === JSON.stringify(entry)) queued.delete(entry.id);
@@ -92,6 +98,7 @@ function recordingTranscriptSync(id) {
   return upload;
 }
 function recordingTranscriptUpload(session, changed) {
+  if (removedRecordings.has(session.id)) return;
   const queued = recordingTranscriptChanges(session.id);
   for (const entry of changed) {
     entry.syncRevision = (entry.syncRevision || 0) + 1;
@@ -130,6 +137,15 @@ function recordingTranscriptBegin(meta = {}) {
         '',
     ),
     text,
+    ...(globalThis.NightfallZodiac
+      ? {
+          eventKind: meta.eventKind,
+          stage: meta.stage,
+          voter: meta.voter,
+          target: meta.target,
+          revealedRoles: meta.revealedRoles,
+        }
+      : {}),
     startedMs: recordingTimelineNow(session),
     endedMs: 0,
     durationMs: 0,
@@ -203,13 +219,6 @@ function recordingSupported() {
     navigator.mediaDevices.setCaptureHandleConfig
   );
 }
-function recordingPreference() {
-  try {
-    return localStorage.getItem(recordingKey) !== 'off';
-  } catch {
-    return true;
-  }
-}
 function recordingStatus(text, options = {}) {
   if (options.sticky) recordingNotice = text;
   const node = document.getElementById('recordingStatus');
@@ -219,13 +228,20 @@ function recordingClearNotice() {
   recordingNotice = '';
 }
 function recordingUpdateControls() {
-  const checkbox = document.getElementById('autoRecord');
-  if (!checkbox) return;
-  checkbox.checked = autoRecording;
-  checkbox.disabled = !recordingSupported() || busy || recordingPreparing;
+  const recordButton = document.getElementById('recordStart');
+  if (!recordButton) return;
+  if (globalThis.NightfallZodiac) {
+    const locked = !!activeRecording || recordingPreparing;
+    document.getElementById('perspectiveInput').disabled = locked;
+    document.getElementById('startBtn').disabled =
+      locked || busy || !!connectionBatch || connectionTests > 0;
+  }
+  recordButton.hidden = busy;
+  recordButton.disabled =
+    !recordingSupported() || !!activeRecording || document.getElementById('startBtn').disabled;
   document.getElementById('recordingSupport').textContent = recordingSupported()
     ? ''
-    : '当前浏览器暂不支持自动录屏';
+    : '录制请使用桌面 Chrome 或 Edge';
   if (recordingPreparing) document.getElementById('startBtn').disabled = true;
 }
 async function recordingRequest(url, options = {}) {
@@ -251,7 +267,9 @@ function recordingTime(ms) {
   );
 }
 function recordingLatestPlayback(items) {
-  const latest = [...items].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0];
+  const latest = recordingLatestJob(
+    items.filter((item) => !['missing', 'empty'].includes(item.status)),
+  );
   return latest?.status === 'ready' && latest.url ? latest : null;
 }
 function recordingUpdateLatestPlayback(items) {
@@ -282,7 +300,7 @@ function recordingStatusForJobs(items) {
       ? '录像已保存 · 可打开最新回放。'
       : '未完局录像已保存 · 可打开最新回放。';
   if (latest.status === 'failed')
-    return '录像合成失败 · ' + (latest.reason || '可在录像列表中重新合成。');
+    return '录像合成失败 · ' + (latest.reason || '可在录像库中重新合成。');
   if (latest.status === 'recording')
     return (
       '录像仍在进行 · 已收到 ' +
@@ -292,12 +310,13 @@ function recordingStatusForJobs(items) {
       ' 条对白/旁白。'
     );
   if (latest.status === 'empty') return '没有可保存的录像片段。';
+  if (latest.status === 'missing') return '最近一局视频缺失 · 可在录像库管理稿件';
   return '录像状态 · ' + (latest.status || '未知');
 }
 function recordingUpdateStatusFromList(items) {
   // Recording, authorization, pause, and configuration messages are more current
   // than the five-second list refresh and must remain visible while active.
-  if (activeRecording || recordingPreparing) return;
+  if (activeRecording || recordingPreparing || recordingNotice) return;
   const pending = recordingTranscriptPendingIds().reduce(
     (total, id) => total + recordingTranscriptChanges(id).size,
     0,
@@ -307,12 +326,10 @@ function recordingUpdateStatusFromList(items) {
   );
 }
 function recordingRenderList(items) {
-  recordingUpdateLatestPlayback(items);
-  recordingUpdateStatusFromList(items);
   const box = document.getElementById('recordingList');
   if (!box) return;
   box.replaceChildren();
-  for (const job of items.slice(0, 8)) {
+  for (const job of items) {
     const row = document.createElement('div');
     row.className = 'recording-item';
     const label = document.createElement('span');
@@ -322,15 +339,34 @@ function recordingRenderList(items) {
       ready: job.complete ? '已保存' : '未完局 · 已保存',
       failed: '合成失败',
       empty: '没有录制片段',
+      missing: '文件缺失',
     };
     label.textContent =
       (states[job.status] || job.status) +
       ' · ' +
-      job.filename +
+      job.roomSize +
+      ' 人 · ' +
+      new Date(job.createdAt).toLocaleString('zh-CN', { hour12: false }) +
       (job.transcriptCount ? ' · ' + job.transcriptCount + ' 条对白/旁白' : '') +
       recordingTranscriptStatus(job.id) +
       (job.reason ? ' · ' + job.reason : '');
-    row.append(label);
+    if (job.edition === 'zodiac')
+      label.textContent =
+        (job.perspective === 'god' ? '上帝视角' : '猜狼视角') + ' · ' + label.textContent;
+    label.title = job.filename;
+    libraryRow(row, label, job);
+    if (
+      job.edition === 'zodiac' &&
+      job.complete &&
+      job.url &&
+      job.transcriptCount &&
+      !recordingTranscriptChanges(job.id).size
+    ) {
+      const topics = document.createElement('button');
+      topics.textContent = '精彩片段与选题';
+      topics.addEventListener('click', () => globalThis.ZodiacTopics.show(job));
+      row.append(topics);
+    }
     if (job.url) {
       for (const [title, suffix] of [
         ['播放', ''],
@@ -354,7 +390,7 @@ function recordingRenderList(items) {
     }
     if (job.transcriptCount) {
       for (const [title, url] of [
-        ['剪辑稿 JSON', job.transcriptUrl],
+        ['剪辑数据（JSON）', job.transcriptUrl],
         ['TXT', job.transcriptTxtUrl],
         ['SRT', job.transcriptSrtUrl],
         ['VTT', job.transcriptVttUrl],
@@ -375,7 +411,7 @@ function recordingRenderList(items) {
           await recordingRequest('/api/recordings/' + job.id + '/retry', recordingJSON({}));
           await refreshRecordings();
         } catch (e) {
-          recordingStatus(e.message);
+          document.getElementById('libraryMessage').textContent = e.message;
         } finally {
           button.disabled = false;
         }
@@ -385,34 +421,67 @@ function recordingRenderList(items) {
     box.append(row);
   }
 }
+let libraryRequest = 0;
 async function refreshRecordings() {
+  const generation = ++libraryRequest;
   try {
-    const result = await recordingRequest('/api/recordings');
+    const result = await recordingRequest('/api/recordings?library=1');
+    if (generation !== libraryRequest) return;
     void recordingFlushPending();
-    recordingRenderList(result.recordings);
-  } catch {}
+    recordingUpdateLatestPlayback(result.recordings);
+    recordingUpdateStatusFromList(result.recordings);
+    if (typeof updateLibrary === 'function') updateLibrary(result.recordings);
+  } catch {
+    if (generation === libraryRequest && typeof view !== 'undefined' && view === 'library')
+      document.getElementById('libraryMessage').textContent =
+        '读取录像库失败，请检查本机服务后刷新。';
+  }
 }
 function initRecording() {
-  autoRecording = recordingSupported() && recordingPreference();
-  const checkbox = document.getElementById('autoRecord');
-  checkbox.addEventListener('change', () => {
-    autoRecording = checkbox.checked;
-    try {
-      localStorage.setItem(recordingKey, autoRecording ? 'on' : 'off');
-    } catch {}
-    recordingUpdateControls();
-  });
   recordingUpdateControls();
   void refreshRecordings();
   setInterval(() => {
-    if (!document.hidden) void refreshRecordings();
+    // The recorder has its own heartbeat. Avoid inspecting every local chunk during capture.
+    if (!document.hidden && (!activeRecording || view === 'library')) void refreshRecordings();
   }, 5000);
   window.addEventListener('pagehide', () => {
     if (activeRecording) stopRecording(false);
   });
 }
+// Start the timeout only after permission has been granted. Some browsers
+// never settle cropTo() or video.play() if the shared tab is resized.
+async function prepareCaptureSurface(stream, track, frame) {
+  const cropped = typeof track.cropTo === 'function' && !!globalThis.CropTarget;
+  let expired = false,
+    timer;
+  async function initialize() {
+    if (cropped) await track.cropTo(await CropTarget.fromElement(frame));
+    else await track.restrictTo(await RestrictionTarget.fromElement(frame));
+    if (expired) return;
+    const surface = await NightfallRecordingSurface.create(stream, frame, {
+      cropped: true,
+      mode: cropped ? 'region' : 'element',
+    });
+    if (expired) surface.stop();
+    return surface;
+  }
+  try {
+    return await Promise.race([
+      initialize(),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          expired = true;
+          reject(Error('画框采集超时，请保持窗口可见，刷新后重新开始。'));
+        }, 15000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 async function prepareRecording(token) {
   if (!autoRecording) return true;
+  recordingClearNotice();
   recordingPreparing = true;
   recordingUpdateControls();
   recordingUpdateLatestPlayback([]);
@@ -448,23 +517,24 @@ async function prepareRecording(token) {
     setPortraitMode(true);
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const frame = document.getElementById('portraitFrame');
-    const cropped = typeof track.cropTo === 'function' && !!globalThis.CropTarget;
-    if (cropped) await track.cropTo(await CropTarget.fromElement(frame));
-    else await track.restrictTo(await RestrictionTarget.fromElement(frame));
-    surface = await NightfallRecordingSurface.create(stream, frame, {
-      cropped: true,
-      mode: cropped ? 'region' : 'element',
-    });
+    surface = await prepareCaptureSurface(stream, track, frame);
     if (token !== epoch) throw Error('对局已重置，请重新开始。');
     job = await recordingRequest(
       '/api/recordings',
-      recordingJSON({ roomSize: size, story: !!selectedStoryId, capture: surface.metadata }),
+      recordingJSON({
+        roomSize: size,
+        story: typeof selectedStoryId !== 'undefined' && !!selectedStoryId,
+        capture: surface.metadata,
+        ...(globalThis.NightfallZodiac
+          ? { edition: 'zodiac', perspective: spectatorPrefs.perspective }
+          : {}),
+      }),
     );
     if (token !== epoch) throw Error('对局已重置，请重新开始。');
     const mime = ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm'].find(
       (type) => MediaRecorder.isTypeSupported(type),
     );
-    if (!mime) throw Error('浏览器无法创建录像，请关闭自动录屏后开始。');
+    if (!mime) throw Error('浏览器无法创建录像，请选择开始观战。');
     const recorder = new MediaRecorder(surface.stream, {
       mimeType: mime,
       videoBitsPerSecond: 5000000,
@@ -534,7 +604,6 @@ async function prepareRecording(token) {
     recorder.start(3000);
     session.timer = setInterval(() => {
       if (activeRecording !== session) return;
-      const elapsed = (session.pausedAt || Date.now()) - session.started - session.pausedMs;
       recordingStatus(
         (session.timelinePausedAt ? '录制已暂停' : '正在录制') +
           ' · ' +
@@ -560,10 +629,10 @@ async function prepareRecording(token) {
         '/api/recordings/' + job.id + '/finish',
         recordingJSON({ complete: false, expected: 0 }),
       ).catch(() => {});
-    recordingStatus(
-      error.name === 'NotAllowedError' ? '未授权录屏，可重新开始或关闭自动录屏。' : error.message,
-      { sticky: true },
-    );
+    const notice =
+      error.name === 'NotAllowedError' ? '未授权录屏，可重新录制或选择开始观战。' : error.message;
+    recordingStatus(notice, { sticky: true });
+    if (typeof toast === 'function') toast(notice);
     return false;
   } finally {
     recordingPreparing = false;
@@ -597,7 +666,7 @@ async function finishRecording(session) {
     if (activeRecording === session)
       recordingStatus(
         session.complete && !session.failed
-          ? '录像正在合成，完成后可在下方播放。'
+          ? '录像正在合成，完成后可在录像库播放。'
           : '未完局录像正在保存。',
       );
   } catch {
@@ -613,7 +682,6 @@ function recordingOpenConfig() {
   recordingConfigPause = { wasPaused: paused, portrait: portraitMode };
   if (busy && !paused) togglePause();
   recordingSetPauseReason('config', true);
-  if (activeRecording.recorder.state === 'recording') activeRecording.recorder.pause();
 }
 function recordingCloseConfig() {
   const state = recordingConfigPause;
@@ -621,7 +689,6 @@ function recordingCloseConfig() {
   recordingConfigPause = null;
   if (!activeRecording) return;
   if (state.portrait && !portraitMode) setPortraitMode(true);
-  if (activeRecording.recorder.state === 'paused') activeRecording.recorder.resume();
   recordingSetPauseReason('config', false);
   if (busy && !state.wasPaused && paused) togglePause();
 }

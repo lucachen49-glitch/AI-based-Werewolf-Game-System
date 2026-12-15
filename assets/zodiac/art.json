@@ -1,0 +1,226 @@
+{
+  "aries": {
+    "id": "aries",
+    "model": "gpt-image-2.5-sunburst",
+    "prompt": "A production expression sheet with EXACTLY TWO perfectly equal portrait panels SIDE BY SIDE, each occupying HALF of the landscape canvas edge to edge. The SAME original adult Chinese character appears twice in exactly the same pose and framing. Left half has OPEN eyes and expressive face. Right half has both eyes gently CLOSED and mouth softly shut for sleeping. The heads are centered at 25% and 75% width respectively. No border, divider, captions, UI, writing, words, numbers, watermark, logos, or extra figures. Both views from mid-chest up with a little margin above the entire hairstyle, face large, eye line 40% down from top, near frontal 3/4 angle looking at camera, hands off screen. Trendy Chinese manhua reality show cast, expressive appealing adult faces, premium graphic novel cover illustration, bold tapered navy ink contours, geometric cel shadows, luminous hair highlights, beautiful rich colors, subtle halftone printing, cool violet rim light. Each half has an identical simple flat vibrant pop background with a few understated diagonal halftone speed lines and tiny star sparks, no scenery. Aries woman, 25. Scarlet high ponytail, long lively flyaways, golden curved ram-horn ear cuffs (jewelry only), sporty vermilion cropped racing jacket with white stripes over a black top. Defiant open grin, blazing amber eyes. Coral scarlet background.",
+    "size": "1536x1024",
+    "references": [],
+    "started": "2026-12-14T13:45:20.726Z",
+    "status": "done",
+    "sha256": "457f87f9d2e94da3e8507c81292b1a0be122e9780fb7f5e1e8e9cbb3833a4b18",
+    "completed": "2026-12-14T13:46:01.428Z",
+    "outputs": {
+      "aries.webp": "e543da65936d188e4c8a1a98c0f4138051d9cd5d4c9e750cd8f0bb3cd59e0559",
+      "aries-closed.webp": "0c17d5622eba894a14a96866eee39437c7f0e0fd429cdb37e4d2058411463eff",
+      "aries-thumb.webp": "3514f92924e63fe852edc63a1d69fa0a5181f4659e2598f468d315db971572e4"
+    }
+  },
+  "taurus": {
+    "id": "taurus",
+    "model": "gpt-image-2.5-sunburst",
+    "prompt": "A production expression sheet with EXACTLY TWO perfectly equal portrait panels SIDE BY SIDE, each occupying HALF of the landscape canvas edge to edge. The SAME original adult Chinese character appears twice in exactly the same pose and framing. Left half has OPEN eyes and expressive face. Right half has both eyes gently CLOSED and mouth softly shut for sleeping. The heads are centered at 25% and 75% width respectively. No border, divider, captions, UI, writing, words, numbers, watermark, logos, or extra figures. Both views from mid-chest up with a little margin above the entire hairstyle, face large, eye line 40% down from top, near frontal 3/4 angle looking at camera, hands off screen. Trendy Chinese manhua reality show cast, expressive appealing adult faces, premium graphic novel cover illustration, bold tapered navy ink contours, geometric cel shadows, luminous hair highlights, beautiful rich colors, subtle halftone printing, cool violet rim light. Each half has an identical simple flat vibrant pop background with a few understated diagonal halftone speed lines and tiny star sparks, no scenery. Taurus man, 29. Broad powerful jaw, warm tan complexion, muscular stocky shoulders, short neat espresso buzz cut, slit eyebrow, chunky golden hoop in ear, forest green urban workwear jacket with tiny bull lapel, ivory tee. Mildly amused, unflappable. Rich emerald background.",
+    "size": "1536x1024",
+    "references": [],
+    "started": "2026-12-14T13:45:20.728Z",
+    "status": "done",
+    "sha256": "864a7a33bd7f37022c11b02d3ac4ab5ccd91f7a49cc323f95677d5700639e1c7",
+    "completed": "2026-12-14T13:46:04.716Z",
+    "outputs": {
+      "taurus.webp": "ffc9cf107c73bd9cd07748184fff21fb094a128eddb8dc2bfb11fe74bd4ab6cd",
+      "taurus-closed.webp": "455a4deb5c763141554a99d4392af50c7621de33038cd655cbc52ea7814e5d5d",
+      "taurus-thumb.webp": "f511af06b0047c8bb2c7734d9158a408af585e2fd4cd40dbde67da075f76e91c"
+    }
+  },
+  "gemini": {
+    "id": "gemini",
+    "model": "gpt-image-2.5-sunburst",
+    "prompt": "A production expression sheet with EXACTLY TWO perfectly equal portrait panels SIDE BY SIDE, each occupying HALF of the landscape canvas edge to edge. The SAME original adult Chinese character appears twice in exactly the same pose and framing. Left half has OPEN eyes and expressive face. Right half has both eyes gently CLOSED and mouth softly shut for sleeping. The heads are centered at 25% and 75% width respectively. No border, divider, captions, UI, writing, words, numbers, watermark, logos, or extra figures. Both views from mid-chest up with a little margin above the entire hairstyle, face large, eye line 40% down from top, near frontal 3/4 angle looking at camera, hands off screen. Trendy Chinese manhua reality show cast, expressive appealing adult faces, premium graphic novel cover illustration, bold tapered navy ink contours, geometric cel shadows, luminous hair highlights, beautiful rich colors, subtle halftone printing, cool violet rim light. Each half has an identical simple flat vibrant pop background with a few understated diagonal halftone speed lines and tiny star sparks, no scenery. Reference is ONLY for art style, lighting and panel proportions. Replace the character, silhouette, face, clothes, hair, mood and background completely. Gemini man, 24. Dramatic black and platinum split-color hair parted in the middle, double chain ear cuffs, oversize acid yellow zip-up hoodie over black shirt. Cheeky lopsided smirk and one raised brow. Yellow and ochre background.",
+    "size": "1536x1024",
+    "references": [
+      "457f87f9d2e94da3e8507c81292b1a0be122e9780fb7f5e1e8e9cbb3833a4b18"
+    ],
+    "started": "2026-12-14T13:46:37.106Z",
+    "status": "done",
+    "sha256": "9d6544d09ecd607d2fc85e5fb11080b9e7d330a66d925cdceea811abde1ce17d",
+    "completed": "2026-12-14T13:49:29.498Z",
+    "outputs": {
+      "gemini.webp": "bf15b8214c0541b6c2a679fb08701879a53178d03f50d83fca5bff55decd5cd6",
+      "gemini-closed.webp": "f26fd15752aa0657ea776a85ae9b3428283101c456c98300d47a469bc8f68d42",
+      "gemini-thumb.webp": "d9f5737a975b47e8ff944419208261c26f75be5bdd37c1618809c4942f43d417"
+    }
+  },
+  "cancer": {
+    "id": "cancer",
+    "model": "gpt-image-2.5-sunburst",
+    "prompt": "A production expression sheet with EXACTLY TWO perfectly equal portrait panels SIDE BY SIDE, each occupying HALF of the landscape canvas edge to edge. The SAME original adult Chinese character appears twice in exactly the same pose and framing. Left half has OPEN eyes and expressive face. Right half has both eyes gently CLOSED and mouth softly shut for sleeping. The heads are centered at 25% and 75% width respectively. No border, divider, captions, UI, writing, words, numbers, watermark, logos, or extra figures. Both views from mid-chest up with a little margin above the entire hairstyle, face large, eye line 40% down from top, near frontal 3/4 angle looking at camera, hands off screen. Trendy Chinese manhua reality show cast, expressive appealing adult faces, premium graphic novel cover illustration, bold tapered navy ink contours, geometric cel shadows, luminous hair highlights, beautiful rich colors, subtle halftone printing, cool violet rim light. Each half has an identical simple flat vibrant pop background with a few understated diagonal halftone speed lines and tiny star sparks, no scenery. Reference is ONLY for art style, lighting and panel proportions. Replace the character, silhouette, face, clothes, hair, mood and background completely. Cancer woman, 25. Fluffy short chestnut curls, round kind face with freckles, crescent gold hairclip, soft peach oversized cable knit cardigan over a white tee. Endearing warm smile. Warm salmon pink background.",
+    "size": "1536x1024",
+    "references": [
+      "457f87f9d2e94da3e8507c81292b1a0be122e9780fb7f5e1e8e9cbb3833a4b18"
+    ],
+    "started": "2026-12-14T13:47:08.186Z",
+    "status": "done",
+    "sha256": "133a8138fc2a0c8e2db98c74f0f41251d778cbca7f829451c28354f5d3211394",
+    "completed": "2026-12-14T13:48:02.106Z",
+    "outputs": {
+      "cancer.webp": "898f609497acde51985e6a3d4eb2bc88fb721325e9cbd10f8529083a5ae1a6e2",
+      "cancer-closed.webp": "cc33898f6a4fff756dcbb88413e7089c5e0e597a82981a152150abc65c17301d",
+      "cancer-thumb.webp": "cd337a3a1dbb6fceb4585cd04259e8cc2a90df10eaf69e52fca85e4f188bb7dc"
+    }
+  },
+  "leo": {
+    "id": "leo",
+    "model": "gpt-image-2.5-sunburst",
+    "prompt": "A production expression sheet with EXACTLY TWO perfectly equal portrait panels SIDE BY SIDE, each occupying HALF of the landscape canvas edge to edge. The SAME original adult Chinese character appears twice in exactly the same pose and framing. Left half has OPEN eyes and expressive face. Right half has both eyes gently CLOSED and mouth softly shut for sleeping. The heads are centered at 25% and 75% width respectively. No border, divider, captions, UI, writing, words, numbers, watermark, logos, or extra figures. Both views from mid-chest up with a little margin above the entire hairstyle, face large, eye line 40% down from top, near frontal 3/4 angle looking at camera, hands off screen. Trendy Chinese manhua reality show cast, expressive appealing adult faces, premium graphic novel cover illustration, bold tapered navy ink contours, geometric cel shadows, luminous hair highlights, beautiful rich colors, subtle halftone printing, cool violet rim light. Each half has an identical simple flat vibrant pop background with a few understated diagonal halftone speed lines and tiny star sparks, no scenery. Reference is ONLY for art style, lighting and panel proportions. Replace the character, silhouette, face, clothes, hair, mood and background completely. Leo man, 28. Voluminous golden swept-back mane, dark brows and stubble on strong chin. Confident dazzling smile. Copper gold varsity jacket with stylized lion crest on shoulder, open over black tee. Fiery amber background.",
+    "size": "1536x1024",
+    "references": [
+      "457f87f9d2e94da3e8507c81292b1a0be122e9780fb7f5e1e8e9cbb3833a4b18"
+    ],
+    "started": "2026-12-14T13:48:02.112Z",
+    "status": "done",
+    "sha256": "cb3e520c7c0639e8e7bc83cad14dd2f9158a8cd02696d33a175c784728beb4ed",
+    "completed": "2026-12-14T13:48:49.327Z",
+    "outputs": {
+      "leo.webp": "7565304f1ef75a6ec0881e63881c6d76665f77eb28e5a7dd8f6b52cb55ea8792",
+      "leo-closed.webp": "f3dbb1450031c21734b2a7c6ee5d26527610ad63eded3b3771f27a15d0989a74",
+      "leo-thumb.webp": "96206936888beed96f722f452a5ce4def035400845e53ed8cb70aa7a88b9ea9c"
+    }
+  },
+  "virgo": {
+    "id": "virgo",
+    "model": "gpt-image-2.5-sunburst",
+    "prompt": "A production expression sheet with EXACTLY TWO perfectly equal portrait panels SIDE BY SIDE, each occupying HALF of the landscape canvas edge to edge. The SAME original adult Chinese character appears twice in exactly the same pose and framing. Left half has OPEN eyes and expressive face. Right half has both eyes gently CLOSED and mouth softly shut for sleeping. The heads are centered at 25% and 75% width respectively. No border, divider, captions, UI, writing, words, numbers, watermark, logos, or extra figures. Both views from mid-chest up with a little margin above the entire hairstyle, face large, eye line 40% down from top, near frontal 3/4 angle looking at camera, hands off screen. Trendy Chinese manhua reality show cast, expressive appealing adult faces, premium graphic novel cover illustration, bold tapered navy ink contours, geometric cel shadows, luminous hair highlights, beautiful rich colors, subtle halftone printing, cool violet rim light. Each half has an identical simple flat vibrant pop background with a few understated diagonal halftone speed lines and tiny star sparks, no scenery. Reference is ONLY for art style, lighting and panel proportions. Replace the character, silhouette, face, clothes, hair, mood and background completely. Virgo woman, 27. Precise blue-black chin-length bob with blunt straight bangs, slim round silver spectacles, tiny ear studs, crisp white collar under teal modern tailored jacket. Cool skeptical raised brow. Mint teal background.",
+    "size": "1536x1024",
+    "references": [
+      "457f87f9d2e94da3e8507c81292b1a0be122e9780fb7f5e1e8e9cbb3833a4b18"
+    ],
+    "started": "2026-12-14T13:48:49.334Z",
+    "status": "done",
+    "sha256": "95c51bb6a9b6a656d629493f3413023e6becc3af5db8c12565ee75aec4e35976",
+    "completed": "2026-12-14T13:49:48.859Z",
+    "outputs": {
+      "virgo.webp": "aa18f629a9a77348e87c6d645b03293df81ec27be2b4250be686bd0c33093cb4",
+      "virgo-closed.webp": "ddf84611e5570baf442ed36294b6e6b7157c22c5663efb3ea9d461871109bb64",
+      "virgo-thumb.webp": "7f7001d28559fc8de0e7957b3b51cedc26cf6946d1f895197b98d6544376c4c6"
+    }
+  },
+  "libra": {
+    "id": "libra",
+    "model": "gpt-image-2.5-sunburst",
+    "prompt": "A production expression sheet with EXACTLY TWO perfectly equal portrait panels SIDE BY SIDE, each occupying HALF of the landscape canvas edge to edge. The SAME original adult Chinese character appears twice in exactly the same pose and framing. Left half has OPEN eyes and expressive face. Right half has both eyes gently CLOSED and mouth softly shut for sleeping. The heads are centered at 25% and 75% width respectively. No border, divider, captions, UI, writing, words, numbers, watermark, logos, or extra figures. Both views from mid-chest up with a little margin above the entire hairstyle, face large, eye line 40% down from top, near frontal 3/4 angle looking at camera, hands off screen. Trendy Chinese manhua reality show cast, expressive appealing adult faces, premium graphic novel cover illustration, bold tapered navy ink contours, geometric cel shadows, luminous hair highlights, beautiful rich colors, subtle halftone printing, cool violet rim light. Each half has an identical simple flat vibrant pop background with a few understated diagonal halftone speed lines and tiny star sparks, no scenery. Reference is ONLY for art style, lighting and panel proportions. Replace the character, silhouette, face, clothes, hair, mood and background completely. Libra man, 28. Neatly waved ash-blond side part, long elegant face, fine hanging balance scale brooch on sharp champagne blazer, dark turtleneck, diplomat with enigmatic slight smile. Cornflower blue background.",
+    "size": "1536x1024",
+    "references": [
+      "457f87f9d2e94da3e8507c81292b1a0be122e9780fb7f5e1e8e9cbb3833a4b18"
+    ],
+    "started": "2026-12-14T13:49:29.504Z",
+    "status": "done",
+    "sha256": "822382f2bb060e3d422227beffc56ae8353c492519044094c1660ef4d12ea9d2",
+    "completed": "2026-12-14T13:50:30.695Z",
+    "outputs": {
+      "libra.webp": "7ca80f48619d5178647cd6dd436283e4d6cc19a5b8f02d1b4e9538a729b52e11",
+      "libra-closed.webp": "938dcf46dc33dd6c5b65823d9c7fa92acb70978098316b86da1aeaefa0ddc48f",
+      "libra-thumb.webp": "6e3e02016192c2b7f95911012f658d48cfd7e1d6cb0f959138584b02625e24f0"
+    }
+  },
+  "scorpio": {
+    "id": "scorpio",
+    "model": "gpt-image-2.5-sunburst",
+    "prompt": "A production expression sheet with EXACTLY TWO perfectly equal portrait panels SIDE BY SIDE, each occupying HALF of the landscape canvas edge to edge. The SAME original adult Chinese character appears twice in exactly the same pose and framing. Left half has OPEN eyes and expressive face. Right half has both eyes gently CLOSED and mouth softly shut for sleeping. The heads are centered at 25% and 75% width respectively. No border, divider, captions, UI, writing, words, numbers, watermark, logos, or extra figures. Both views from mid-chest up with a little margin above the entire hairstyle, face large, eye line 40% down from top, near frontal 3/4 angle looking at camera, hands off screen. Trendy Chinese manhua reality show cast, expressive appealing adult faces, premium graphic novel cover illustration, bold tapered navy ink contours, geometric cel shadows, luminous hair highlights, beautiful rich colors, subtle halftone printing, cool violet rim light. Each half has an identical simple flat vibrant pop background with a few understated diagonal halftone speed lines and tiny star sparks, no scenery. Reference is ONLY for art style, lighting and panel proportions. Replace the character, silhouette, face, clothes, hair, mood and background completely. Scorpio woman, 27. Waist length straight dark purple hair swept over one shoulder, sharp violet eyes, metallic scorpion tail drop earrings, plum leather jacket and choker. Knowing cold half-smile. Deep orchid purple background.",
+    "size": "1536x1024",
+    "references": [
+      "457f87f9d2e94da3e8507c81292b1a0be122e9780fb7f5e1e8e9cbb3833a4b18"
+    ],
+    "started": "2026-12-14T13:49:48.865Z",
+    "status": "done",
+    "sha256": "a34ce6fdb78967d708567bb60c28f4941a6062d8233221c9c59514bbaaff13a4",
+    "completed": "2026-12-14T13:50:44.876Z",
+    "outputs": {
+      "scorpio.webp": "e297d500630a552ec1d126625e974dc4c47e0239d18ef09a748814e379912244",
+      "scorpio-closed.webp": "0277aa30400f3bced5595b66e40d606b2307459cdf96e5b279926d492dceb467",
+      "scorpio-thumb.webp": "9808adcb4a83eaaa069e50f3de32fce6041abbceadbb3741a611e71d743c22c8"
+    }
+  },
+  "sagittarius": {
+    "id": "sagittarius",
+    "model": "gpt-image-2.5-sunburst",
+    "prompt": "A production expression sheet with EXACTLY TWO perfectly equal portrait panels SIDE BY SIDE, each occupying HALF of the landscape canvas edge to edge. The SAME original adult Chinese character appears twice in exactly the same pose and framing. Left half has OPEN eyes and expressive face. Right half has both eyes gently CLOSED and mouth softly shut for sleeping. The heads are centered at 25% and 75% width respectively. No border, divider, captions, UI, writing, words, numbers, watermark, logos, or extra figures. Both views from mid-chest up with a little margin above the entire hairstyle, face large, eye line 40% down from top, near frontal 3/4 angle looking at camera, hands off screen. Trendy Chinese manhua reality show cast, expressive appealing adult faces, premium graphic novel cover illustration, bold tapered navy ink contours, geometric cel shadows, luminous hair highlights, beautiful rich colors, subtle halftone printing, cool violet rim light. Each half has an identical simple flat vibrant pop background with a few understated diagonal halftone speed lines and tiny star sparks, no scenery. Reference is ONLY for art style, lighting and panel proportions. Replace the character, silhouette, face, clothes, hair, mood and background completely. Sagittarius man, 23. Tangerine orange short spiky hair with dark undercut, cheek bandage, blue sporty windbreaker with orange arrow motif, big carefree toothy laugh. Blue sky background.",
+    "size": "1536x1024",
+    "references": [
+      "457f87f9d2e94da3e8507c81292b1a0be122e9780fb7f5e1e8e9cbb3833a4b18"
+    ],
+    "started": "2026-12-14T13:50:30.701Z",
+    "status": "done",
+    "sha256": "af154f7bfcfd42c05a5a5bb405fcbd6dffe313e773e34d5328a673d0cdf81ebd",
+    "completed": "2026-12-14T13:51:23.567Z",
+    "outputs": {
+      "sagittarius.webp": "4053f78397757302d8e87211ca426fa3f7059139db799e706683447e7c5d4e17",
+      "sagittarius-closed.webp": "70dfe52f1c9892796c8e5f8876e9ad61eb49470544c7f7a5d2409c5d5a0c6301",
+      "sagittarius-thumb.webp": "f4b1ff9e6f6a51861b2b9b2ee3809f445fc2540ba2ebdd8e873fc5a7ac5d196b"
+    }
+  },
+  "capricorn": {
+    "id": "capricorn",
+    "model": "gpt-image-2.5-sunburst",
+    "prompt": "A production expression sheet with EXACTLY TWO perfectly equal portrait panels SIDE BY SIDE, each occupying HALF of the landscape canvas edge to edge. The SAME original adult Chinese character appears twice in exactly the same pose and framing. Left half has OPEN eyes and expressive face. Right half has both eyes gently CLOSED and mouth softly shut for sleeping. The heads are centered at 25% and 75% width respectively. No border, divider, captions, UI, writing, words, numbers, watermark, logos, or extra figures. Both views from mid-chest up with a little margin above the entire hairstyle, face large, eye line 40% down from top, near frontal 3/4 angle looking at camera, hands off screen. Trendy Chinese manhua reality show cast, expressive appealing adult faces, premium graphic novel cover illustration, bold tapered navy ink contours, geometric cel shadows, luminous hair highlights, beautiful rich colors, subtle halftone printing, cool violet rim light. Each half has an identical simple flat vibrant pop background with a few understated diagonal halftone speed lines and tiny star sparks, no scenery. Reference is ONLY for art style, lighting and panel proportions. Replace the character, silhouette, face, clothes, hair, mood and background completely. Capricorn woman, 30. Black hair in high elegant tight bun, stray curled sideburns, gold angular earrings, expensive dark green business suit with goat-horn-shaped gold brooch and silk blouse. Serious cool deadpan expression. Jade green background.",
+    "size": "1536x1024",
+    "references": [
+      "457f87f9d2e94da3e8507c81292b1a0be122e9780fb7f5e1e8e9cbb3833a4b18"
+    ],
+    "started": "2026-12-14T13:50:44.885Z",
+    "status": "done",
+    "sha256": "b5ef25329d4e3ba15e120d233959807d2cdfb3a94a4bbc22e51a2a44b00bf545",
+    "completed": "2026-12-14T13:51:44.665Z",
+    "outputs": {
+      "capricorn.webp": "ba9f2ef5aa340622962a67e5f7c9ffa288f0de3828596cfa61657ef19fefe2ed",
+      "capricorn-closed.webp": "1d9f565376a736f340d2c3dfda082e93fa863f0588742e30291bbfb510c88bcc",
+      "capricorn-thumb.webp": "6ca38aa7db6ec2b171d8eb5f2a875045c06b9c60e9d1c60844fd632431887ebd"
+    }
+  },
+  "aquarius": {
+    "id": "aquarius",
+    "model": "image_gen",
+    "prompt": "Produce ONE landscape expression sheet, aspect ratio 3:2, 1536x1024. The uploaded artwork is a STYLE and COMPOSITION guide only. Create an entirely NEW character to join the same Chinese mystery TV show cast. Match the bold premium pop manhua inked shading, luminous thick tapered hair strands, gorgeous distinct adult face, flat background with subtle diagonal screentones, a few white star sparks. Exactly TWO side by side equally wide panels with NO gutter or lines, filled edge-to-edge, BOTH depict the SAME new character with literally identical chest-up pose and size. Left half OPEN eyes with playful expression, Right half same person gently CLOSED both eyes and lips. Maintain exact placement: head fills most of each panel, chin 60% down, eyes 39% down, hands offscreen. No words, numbers, watermarks, UI or signature. Completely replace the red hair, costume, background color and accessories with this design: A 25 year old adult man. Electric cobalt tousled short hair, futuristic translucent headphone cups over ears, angular jaw, cheeky quizzical raised brow, blue eyes, silver reflective techwear bomber with cobalt collar. Vivid bright cyan and azure pop background. No horns, no ponytail, no female character anywhere.",
+    "size": "1536x1024",
+    "references": [
+      "457f87f9d2e94da3e8507c81292b1a0be122e9780fb7f5e1e8e9cbb3833a4b18"
+    ],
+    "status": "done",
+    "sha256": "b872850396ec55dc370b8b01dc8513dfc54c6fa57b6ddbefced5e632838c8a2f",
+    "completed": "2026-12-14T14:07:24.583Z",
+    "outputs": {
+      "aquarius.webp": "3c9b24690efebd38c7bee41227a568cb2d8b7de9f812a2c2ff344794e1198144",
+      "aquarius-closed.webp": "e67abfb504100762aa9b0796dcaddde83eff046e1869657c51e4c9142f676209",
+      "aquarius-thumb.webp": "c4392aca8fe7f87ad25de1d2af611d258b48410d60e90fd8dbb4211226da7b5f"
+    }
+  },
+  "pisces": {
+    "id": "pisces",
+    "model": "image_gen",
+    "prompt": "Produce ONE landscape expression sheet, aspect ratio 3:2, 1536x1024. The uploaded artwork is a STYLE and COMPOSITION guide only. Create an entirely NEW character to join the same Chinese mystery TV show cast. Match the bold premium pop manhua inked shading, luminous thick tapered hair strands, gorgeous distinct adult face, flat background with subtle diagonal screentones, a few white star sparks. Exactly TWO side by side equally wide panels with NO gutter or lines, filled edge-to-edge, BOTH depict the SAME new character with literally identical chest-up pose and size. Left half OPEN eyes with playful expression, Right half same person gently CLOSED both eyes and lips. Maintain exact placement: head fills most of each panel, chin 60% down, eyes 39% down, hands offscreen. No words, numbers, watermarks, UI or signature. Completely replace the red hair, costume, background color and accessories with this design: A 24 year old adult woman with long flowing fluffy soft candy pink and lavender waves, two shiny silver fish-shaped hair clips at her temple, lilac iridescent bomber with pearl details. Dreamy knowing smile, glistening big purple eyes. Periwinkle and pink background. No ponytail, no ram jewelry.",
+    "size": "1536x1024",
+    "references": [
+      "457f87f9d2e94da3e8507c81292b1a0be122e9780fb7f5e1e8e9cbb3833a4b18"
+    ],
+    "status": "done",
+    "sha256": "2dc178ac8290a5ee6f0a51c67371d05724b778f0b2740050b7fcdc62497631af",
+    "completed": "2026-12-14T14:08:33.438Z",
+    "outputs": {
+      "pisces.webp": "8e276379eee1373d266d2ecdae9342733c7279a287efeea267695191d4ce69bf",
+      "pisces-closed.webp": "e058181d6fafe17a1750d9a8545e9323f5f486c1cfd24a85966f2d1248749bd3",
+      "pisces-thumb.webp": "393e6fe3fdc2df7853a3b66ce9e989222b04ee12fdc550c40c235c3a6d76acee"
+    }
+  },
+  "stage": {
+    "id": "stage",
+    "model": "gpt-image-2.5-sunburst",
+    "prompt": "Wide cinematic anime environment, background plate for an original mystery reality game show. Beautiful empty midnight violet planetarium circular television studio. Deep midnight blue and indigo architectural proscenium with subtle cyan and lavender edge lights, a huge gold astrolabe tilted around a glowing blue eclipsed moon, pinprick stars and fine silver constellation lines, glossy stepped stage reflecting the light. Layered theatrical illustration, dramatic depth and hand inked graphic novel shadows. Symmetrical wide view, dark readable negative space at center. No people, letters, signage, chairs, UI or text.",
+    "size": "1536x1024",
+    "references": [],
+    "started": "2026-12-14T13:46:37.097Z",
+    "status": "done",
+    "sha256": "0c872be6364612e5776b56d826bfd00dd6946f4cc6cbd38b7a95582f7d94c4ca",
+    "completed": "2026-12-14T13:47:08.180Z",
+    "outputs": {
+      "stage.webp": "646a389d9b3e9006a4a15898c7b64a59ef37bb61229a1eeaf494674b62742286"
+    }
+  }
+}

@@ -110,6 +110,13 @@ function setup(
         : Promise.resolve({ ok: true, json: async () => ({ saved: true }) })
       : fetchImpl(url, request);
   if (options.origin) context.location.origin = options.origin;
+  if (options.zodiac) {
+    context.NightfallLimits = require('../limits.js');
+    context.NightfallZodiac = require('../zodiac.js');
+    vm.runInContext(fs.readFileSync('zodiac-opening.js', 'utf8'), context);
+    node('body').dataset = {};
+    node('portraitCaption').dataset = {};
+  }
   context.NightfallAvatar = require('../avatar.js');
   context.NightfallManor = require('../manor.js');
   context.NightfallVoices = require('../voices.js');

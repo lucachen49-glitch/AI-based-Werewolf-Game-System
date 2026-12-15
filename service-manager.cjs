@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
+const os = require('node:os');
 const { spawn } = require('node:child_process');
 const { cleanSystemLogs, createTimestampedWriter } = require('./system-logs.cjs');
 
@@ -72,6 +73,18 @@ function pidAlive(pid) {
     return false;
   }
 }
+// Windows can reuse an old manager PID for another application after a reboot.
+// The on-disk PID was written by the manager only after its process started.
+function managerAlive(pid, file = pidFile, bootTime = Date.now() - os.uptime() * 1000) {
+  if (!Number.isSafeInteger(pid) || pid <= 0 || !pidAlive(pid)) return false;
+  try {
+    // Allow for rounding in the uptime clock and filesystem timestamps.
+    return fs.statSync(file).mtimeMs + 2000 >= bootTime;
+  } catch (error) {
+    if (error.code === 'ENOENT') return false;
+    throw error;
+  }
+}
 function delay() {
   return backoff.next();
 }
@@ -90,7 +103,7 @@ async function start() {
   await fsp.mkdir(runtime, { recursive: true });
   if (fs.existsSync(pidFile)) {
     const old = Number(fs.readFileSync(pidFile, 'utf8').trim());
-    if (Number.isInteger(old) && old !== process.pid && pidAlive(old)) {
+    if (old !== process.pid && managerAlive(old)) {
       console.log('游戏服务管理器已经运行，地址：http://127.0.0.1:' + (process.env.PORT || 4173));
       return;
     }
@@ -220,7 +233,7 @@ async function requestStop() {
     return;
   }
   const pid = Number(fs.readFileSync(pidFile, 'utf8').trim());
-  if (!Number.isInteger(pid) || !pidAlive(pid)) {
+  if (!managerAlive(pid)) {
     fs.rmSync(pidFile, { force: true });
     console.log('服务已停止，已清理失效记录。');
     return;
@@ -239,7 +252,7 @@ async function status() {
   }
   const pid = Number(fs.readFileSync(pidFile, 'utf8').trim());
   console.log(
-    pidAlive(pid)
+    managerAlive(pid)
       ? `游戏服务后台运行中（管理进程 ${pid}），地址：http://127.0.0.1:${process.env.PORT || 4173}`
       : '游戏服务未运行（PID 记录已失效）。',
   );
@@ -268,4 +281,4 @@ if (require.main === module) {
     process.exitCode = 2;
   }
 }
-module.exports = { createRestartBackoff, STABLE_RUN_MS, delays };
+module.exports = { createRestartBackoff, STABLE_RUN_MS, delays, managerAlive };

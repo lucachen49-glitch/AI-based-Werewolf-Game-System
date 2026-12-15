@@ -3,7 +3,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { dataRoot } = require('../scenario-store.cjs');
 const TARGETS = ['output', '.playwright-cli', 'logs/test'];
-async function inspectTree(directory, visit) {
+async function inspectTree(directory, visit, preserved) {
   let entries;
   try {
     entries = await fs.readdir(directory, { withFileTypes: true });
@@ -14,9 +14,9 @@ async function inspectTree(directory, visit) {
   for (const entry of entries) {
     const file = path.join(directory, entry.name),
       stat = await fs.lstat(file);
-    if (stat.isSymbolicLink()) continue;
+    if (stat.isSymbolicLink() || preserved?.has(file.toLowerCase())) continue;
     if (stat.isDirectory()) {
-      await inspectTree(file, visit);
+      await inspectTree(file, visit, preserved);
       await visit(file, stat);
     } else if (stat.isFile()) await visit(file, stat);
   }
@@ -32,6 +32,12 @@ async function cleanupLocal({
   const base = await fs.realpath(root),
     cutoff = now - days * 86400000,
     results = [];
+  // Original episodes, transcript sync data and production artwork are not temporary files.
+  const preserved = new Set(
+    ['output/recordings', 'output/imagegen/zodiac-show'].map((name) =>
+      path.resolve(base, name).toLowerCase(),
+    ),
+  );
   for (const name of TARGETS) {
     const target = path.resolve(base, name),
       report = { directory: name, files: 0, bytes: 0, removed: 0 };
@@ -44,21 +50,25 @@ async function cleanupLocal({
       }
       const resolved = await fs.realpath(target);
       if (!resolved.startsWith(base + path.sep)) throw Error('清理目录超出项目范围');
-      await inspectTree(target, async (file, item) => {
-        if (item.isDirectory()) {
-          if (apply && item.mtimeMs < cutoff)
-            await fs.rmdir(file).catch((error) => {
-              if (!['ENOTEMPTY', 'ENOENT'].includes(error.code)) throw error;
-            });
-        } else if (item.mtimeMs < cutoff) {
-          report.files++;
-          report.bytes += item.size;
-          if (apply) {
-            await fs.unlink(file);
-            report.removed++;
+      await inspectTree(
+        target,
+        async (file, item) => {
+          if (item.isDirectory()) {
+            if (apply && item.mtimeMs < cutoff)
+              await fs.rmdir(file).catch((error) => {
+                if (!['ENOTEMPTY', 'ENOENT'].includes(error.code)) throw error;
+              });
+          } else if (item.mtimeMs < cutoff) {
+            report.files++;
+            report.bytes += item.size;
+            if (apply) {
+              await fs.unlink(file);
+              report.removed++;
+            }
           }
-        }
-      });
+        },
+        preserved,
+      );
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
     }

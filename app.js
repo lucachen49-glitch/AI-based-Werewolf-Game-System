@@ -20,6 +20,11 @@ const esc = (value) =>
     /[&<>"']/g,
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
   );
+const Zodiac = globalThis.NightfallZodiac;
+if (!Zodiac && document.body?.classList.contains('zodiac')) {
+  throw Error('星座阵容加载失败，请刷新页面重试。');
+}
+const initialSize = Zodiac ? 12 : 6;
 const Avatar = NightfallAvatar;
 const AVATARS = Avatar.AVATARS;
 const LEGACY_NAMES = [
@@ -151,7 +156,7 @@ const BOARDS = {
     note: '2 狼 · 2 神 · 2 民，轻量入门。',
   },
   12: {
-    title: '守卫猎人 12 人局',
+    title: Zodiac ? '十二星座狼人杀' : '守卫猎人 12 人局',
     roles: ['狼人 × 4', '预言家 × 1', '女巫 × 1', '猎人 × 1', '守卫 × 1', '平民 × 4'],
     note: '4 狼 · 4 神 · 4 民，无警长标准局。',
   },
@@ -173,11 +178,14 @@ const decisionConfigs = new WeakMap(),
   decisionAttempts = new WeakMap(),
   preparedNightActions = new Map();
 let profiles = loadProfiles();
-let game = new Nightfall.Game(6),
+const agentLatencies = new WeakMap();
+let agentUsage = new Map(),
+  hostDiagnostics = false;
+let game = new Nightfall.Game(initialSize),
   gameId = newGameId(),
-  size = 6,
+  size = initialSize,
   view = 'table',
-  ruleSize = 6,
+  ruleSize = initialSize,
   busy = false,
   epoch = 0,
   logCursor = 0,
@@ -206,7 +214,7 @@ let voiceEnabled = false,
   watchMode = false,
   nativeWatch = false,
   fullscreenPending = false,
-  rulesIntroSize = 6,
+  rulesIntroSize = initialSize,
   rulesFocus = null;
 let connectionBatch = null,
   connectionTests = 0;
@@ -290,7 +298,9 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.key === 'Escape' && watchMode && !document.fullscreenElement) void toggleFullscreen();
 });
-$('startBtn').addEventListener('click', start);
+$('startBtn').addEventListener('click', () =>
+  typeof requestGameStart === 'function' ? requestGameStart(false) : start(),
+);
 $('pauseBtn').addEventListener('click', togglePause);
 $('endStalemateBtn').addEventListener('click', endStalemate);
 $('speedInput').addEventListener('change', () => {
@@ -401,7 +411,7 @@ $('copyRoomBtn').addEventListener('click', () => {
       new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }),
     );
   a.href = url;
-  a.download = '夜幕之下-对局记录.json';
+  a.download = '十二星座狼人杀-对局记录.json';
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   toast('对局记录已导出，不包含密钥');
@@ -535,7 +545,7 @@ $('downloadPublicLogBtn')?.addEventListener('click', () => {
   if (!data) return;
   downloadGameFile(
     new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }),
-    `夜幕之下-${data.gameId}-公开对局日志.json`,
+    `十二星座狼人杀-${data.gameId}-公开对局日志.json`,
   );
 });
 $('downloadGameLogBtn')?.addEventListener('click', async () => {
@@ -560,7 +570,7 @@ $('downloadGameLogBtn')?.addEventListener('click', async () => {
   if (spectatorPrefs.perspective === 'god' && currentGame === requestedGame)
     downloadGameFile(
       new Blob(parts, { type: 'application/x-ndjson' }),
-      `夜幕之下-${requestedGame}-主持人诊断.jsonl`,
+      `十二星座狼人杀-${requestedGame}-主持人诊断.jsonl`,
     );
 });
 $('musicBtn').addEventListener('click', toggleMusic);
@@ -579,7 +589,7 @@ const tips = [
   '观察同一名玩家前后两轮的观点有没有变化，通常比只听一句话更有用。',
   '女巫每晚只能用一瓶药，解药和毒药都只有一次。',
   '点击人物查看其完整发言；收起记录可获得更宽的圆桌视野。',
-  '打开 Agent 配置，可以独立更换每个席位的头像、模型与性格。',
+  '星座和人物跟随席位，狼人杀身份每局重新随机分配。',
 ];
 let tip = 0;
 $('closeTip').textContent = '↻';
@@ -602,7 +612,7 @@ document.addEventListener(
       img.style.display = 'none';
       return;
     }
-    if (id && Manor.imagePath(id) && !failedPortraits.has(id)) {
+    if (id && (Zodiac || Manor.imagePath(id)) && !failedPortraits.has(id)) {
       failedPortraits.add(id);
       renderPlayers();
       renderTranscript();
@@ -620,4 +630,6 @@ reset();
 void retryPendingGameLogs();
 if (typeof initStory === 'function') initStory();
 if (typeof initRecording === 'function') initRecording();
+if (typeof initStudio === 'function') initStudio();
+if (typeof initLibrary === 'function') initLibrary();
 void restoreAgentProfiles();

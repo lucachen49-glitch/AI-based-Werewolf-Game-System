@@ -1,0 +1,369 @@
+'use strict';
+const { test, assert, vm, fs, setup } = require('./test-support/app-harness.cjs');
+const zodiac = require('./zodiac.js'),
+  topics = require('./zodiac-topics.js');
+const { createHash } = require('node:crypto');
+function show(saved = new Map()) {
+  const { context } = setup(saved, false, false, false, true, { zodiac: true });
+  const run = (code) => vm.runInContext(code, context);
+  return { run, context };
+}
+test('常规、PK 和遗言使用同一轮次策略，按 Unicode 计数，第四轮后封顶', () => {
+  for (const [round, min, max, cap] of [
+    [1, 60, 100, 160],
+    [2, 70, 130, 220],
+    [3, 80, 160, 280],
+    [4, 90, 190, 340],
+    [9, 90, 190, 340],
+  ]) {
+    for (const stage of [{}, { pk: [1, 2] }, { lastWords: true }]) {
+      const context = { seat: 1, speeches: [], round, ...stage };
+      const brief = !!(stage.pk || stage.lastWords);
+      const limit = brief ? cap / 2 : cap;
+      const suggested = brief ? '40–' + limit : min + '–' + max;
+      const prompt = zodiac.prompt(zodiac.cast[0], context);
+      assert.ok(prompt.includes(suggested) && prompt.includes(limit + '字'));
+      assert.equal(zodiac.review('🌓'.repeat(limit), context), '');
+      assert.equal(zodiac.review('我再听听。', context), '');
+      const correction = zodiac.review('🌓'.repeat(limit + 1), context);
+      assert.ok(correction.includes(suggested) && correction.includes(limit + '字以内'));
+    }
+  }
+});
+test('后期超长只修订一次，合法次稿完整进入字幕与记录，硬限制不变', async () => {
+  const { run, context } = show();
+  const text = '我想再核对一下大家的判断。'.repeat(30);
+  const attempts = [];
+  context.reply = async (p, messages, opts) => {
+    attempts.push([messages[0].content, opts.maxTokens]);
+    return JSON.stringify({ speakerSeat: 1, speech: text, claims: [] });
+  };
+  const result = await run(
+    'game.start();game.phase="discussion";game.round=4;apiCall=reply;requestAgentDecision(0,"speech",{},epoch)',
+  );
+  assert.equal(result.action?.speech, text);
+  assert.deepEqual(
+    attempts.map((a) => a[1]),
+    [12000, 12000],
+  );
+  assert.match(attempts[1][0], /压缩到340字以内/);
+  context.body = text;
+  assert.equal(run('addSpeech(0,body);transcript.at(-1).text'), text);
+  assert.equal(run('NightfallObserver.speechSegments(body).map(x=>x.text).join("")'), text);
+  assert.equal(run('NightfallObserver.readingTime(body)'), text.length * 200);
+  assert.throws(() => run('game.addSpeech(0,"字".repeat(1401))'), /1400/);
+});
+test('星盘发牌只洗牌一次，翻牌结束后才开始行动，暂停重置取消开场', async () => {
+  const { run, context } = show();
+  const stages = [];
+  context.capture = (ms, token, valid, ignore, onProgress) => {
+    onProgress(0);
+    stages.push([ms, run('game.phase'), run('dealState.stage')]);
+    onProgress(1);
+    return Promise.resolve(valid());
+  };
+  await run(
+    'let deals=0,actions=0;const deal=game.start.bind(game);game.start=()=>{deals++;return deal()};presentationWait=capture;runGame=async()=>{if(!dealState)actions++};start()',
+  );
+  assert.deepEqual(stages, [
+    [3400, 'lobby', 'flight'],
+    [1600, 'night', 'reveal'],
+  ]);
+  assert.equal(run('deals'), 1);
+  assert.equal(run('actions'), 1);
+  assert.equal(run('commentaryQueue.some(e=>e.kind==="start")'), false);
+  let release;
+  context.hold = () => new Promise((r) => (release = r));
+  const opening = run('reset();presentationWait=hold;start()');
+  await new Promise(setImmediate);
+  assert.equal(run('togglePause();paused'), true);
+  assert.equal(run('setPerspective("god");dealState.stage'), 'flight');
+  run('reset()');
+  release(true);
+  await opening;
+  assert.equal(run('dealState'), null);
+  assert.equal(run('game.phase'), 'lobby');
+  assert.equal(run('actions'), 1);
+});
+test('开场音效只在时间点跨越时响，跳帧和隐藏标签页不会积压', () => {
+  const { run, context } = show();
+  const played = [];
+  context.cue = (name) => played.push(name);
+  run(
+    'effects.play=cue;let s={elapsed:-1};for(const t of [0,0,1200,2000,2620,3300,3400,4500])ZodiacOpening.advance(s,t,epoch)',
+  );
+  assert.deepEqual(played, ['orbit', 'eclipse', 'comet', 'land', 'land-alt', 'turn', 'seal']);
+  assert.equal(run('s.revealed'), 12);
+  run('document.hidden=true;ZodiacOpening.advance({elapsed:-1},0,epoch)');
+  assert.equal(played.length, 7);
+});
+test('星座版产品只展示 12 人，旧房间、旧剧本和旧人格不会串入对局', () => {
+  const html = fs.readFileSync('index.html', 'utf8');
+  assert.doesNotMatch(html, /data-room="6"|data-rule="6"|scenario-settings.html|story-game.js/);
+  assert.match(html, /src="zodiac.js"/);
+  const base = {
+    name: '旧名',
+    personality: '过往的人设',
+    humorLevel: 0,
+    control: 'api',
+    model: 'sample',
+    endpoint: 'https://example.test',
+    hasKey: true,
+  };
+  const saved = new Map([
+    ['nightfall-profiles-v1', JSON.stringify([base])],
+    ['nightfall-spectator-v1', JSON.stringify({ perspective: 'god', narratorEnabled: true })],
+    ['nightfall-story-id', 'legacy'],
+  ]);
+  const { run } = show(saved);
+  assert.equal(run('game.size'), 12);
+  assert.equal(run('reset(6);game.size'), 12);
+  assert.equal(run('spectatorPrefs.perspective'), 'public');
+  assert.equal(run('spectatorPrefs.narratorEnabled'), false);
+  assert.equal(run('profiles[0].name'), '小燃');
+  assert.equal(run('new Set(profiles.map(x=>x.castId)).size'), 12);
+  assert.equal(run('profiles[0].humorLevel'), 3);
+  const raw = run(
+    'profiles[0].personality="开门见山";profiles[0].humorLevel=1;serializedProfiles()[0]',
+  );
+  for (const [k, v] of Object.entries(base)) assert.equal(raw[k], v);
+  assert.equal(raw.zodiacOptions.style, '开门见山');
+  assert.equal(run('buildProfiles(serializedProfiles())[0].humorLevel'), 1);
+  assert.equal(run('buildProfiles(serializedProfiles())[0].personality'), '开门见山');
+  assert.equal(run('buildProfiles(serializedProfiles())[0].name'), '小燃');
+});
+test('十二位原画、昼夜状态及缩略图可访问且与生产清单一致', () => {
+  const manifest = JSON.parse(fs.readFileSync('assets/zodiac/art.json', 'utf8'));
+  const { allowed } = require('./static-manifest.cjs');
+  for (const id of [...zodiac.cast.map((c) => c.id), 'stage']) {
+    const art = manifest[id];
+    assert.equal(art.status, 'done');
+    assert.ok(art.prompt);
+    for (const mode of id === 'stage' ? [''] : ['', 'thumb', 'closed']) {
+      const file = zodiac.path(id, mode);
+      assert.ok(allowed.has(file));
+      const buf = fs.readFileSync(file);
+      assert.equal(buf.toString('ascii', 8, 12), 'WEBP');
+      assert.equal(
+        createHash('sha256').update(buf).digest('hex'),
+        art.outputs[file.split('/').pop()],
+      );
+    }
+  }
+});
+test('十二席共享可见星座，私有角色隔离，提示词和模拟发言均区分人物与场合', () => {
+  const { run } = show();
+  run(
+    'game.start();game.phase="discussion";game.players.forEach((p,i)=>p.role=Nightfall.ROLES[12][i])',
+  );
+  const voices = new Set();
+  for (const c of zodiac.cast) {
+    const context = run('buildAgentContext(' + c.seat + ',"speech")');
+    assert.equal(context.players[c.seat].sign, c.sign);
+    assert.equal(
+      context.players.some((p) => p.role),
+      false,
+    );
+    assert.equal(context.name, c.nick);
+    const prompt = run(
+      'agentMessages(' +
+        c.seat +
+        ',profiles[' +
+        c.seat +
+        '],"speech",buildAgentContext(' +
+        c.seat +
+        ',"speech"))[0].content',
+    );
+    assert.ok(prompt.includes(c.title) && prompt.includes('60–100') && !prompt.includes('300—500'));
+    assert.ok(prompt.includes(context.role === '狼人' ? c.wolf : c.good));
+    assert.ok(zodiac.prompt(c, { ...context, pk: true }).includes('40–80'));
+    const line = run('localDecision(' + c.seat + ',"speech").speech');
+    assert.ok(line.includes(c.opening));
+    voices.add(line);
+  }
+  assert.equal(voices.size, 12);
+});
+test('复读、点名和长度检查区分 1 号与 11 号，保留必要的短句', () => {
+  const text = '我今天只问一个问题，昨天你为什么最后又投给七号？';
+  const context = {
+    seat: 1,
+    speeches: [
+      { seat: 11, text: '11号', sequence: 1 },
+      { seat: 2, text: '我想问1号。', sequence: 2 },
+      { seat: 1, text, sequence: 3 },
+    ],
+  };
+  assert.deepEqual(zodiac.focus(context).addressedToMe, [2]);
+  assert.deepEqual(
+    zodiac.focus({
+      ...context,
+      speeches: [
+        { seat: 3, sequence: 4, text: '十一号。' },
+        { seat: 3, sequence: 5, text: '一号呢？' },
+      ],
+    }).addressedToMe,
+    [5],
+  );
+  assert.match(zodiac.review(text + '！', context), /太像/);
+  assert.equal(zodiac.review('我投七号。', context), '');
+  assert.match(zodiac.review('字'.repeat(161), context), /压缩/);
+  assert.match(zodiac.review('字'.repeat(81), { ...context, lastWords: true }), /40–80/);
+});
+test('风格修订与格式和事实纠错共用一次预算，第二次合法正文原样保留', async () => {
+  const { run, context } = show();
+  const text = '我想问七号一个问题，为什么你前后两次说法不一样？';
+  let calls = 0;
+  context.reply = async () => {
+    calls++;
+    return JSON.stringify({ speakerSeat: 1, speech: text, claims: [] });
+  };
+  const result = await run(
+    'game.start(); game.phase="discussion";game.addSpeech(1,"' +
+      text +
+      '");apiCall=reply;requestAgentDecision(0,"speech",{},epoch)',
+  );
+  assert.equal(result.action?.speech, text);
+  assert.equal(calls, 2);
+});
+test('选题保留原话与时间，区分投票意向和 PK 资格限制，缺少证据时留空', () => {
+  const cast = zodiac.roster(),
+    entries = [];
+  const add = (text, meta) => {
+    const n = entries.length;
+    entries.push({
+      id: 'e' + n,
+      startedMs: n * 1000,
+      endedMs: n * 1000 + 890,
+      text,
+      kind: 'dialogue',
+      round: 1,
+      stage: 'initial',
+      ...meta,
+    });
+  };
+  const pick = () => topics.pick({ cast, entries });
+  assert.deepEqual(pick(), []);
+  add('我怀疑11号。', { seat: 0 });
+  add('1号为什么这么说？我投给十二号。', { seat: 10 });
+  add('11 号玩家投给 1 号。', {
+    kind: 'commentary',
+    eventKind: 'vote-reveal',
+    voter: 10,
+    target: 0,
+  });
+  assert.equal(pick()[0].rank, 5);
+  assert.equal(pick()[0].startedMs, 1000);
+  assert.match(topics.format(pick()[0]), /11号水瓶座.*我投给十二号/);
+  assert.ok(pick().some((c) => c.rank === 4));
+  add('11 号玩家投给 3 号。', {
+    kind: 'commentary',
+    eventKind: 'vote-reveal',
+    voter: 10,
+    target: 2,
+    stage: 'pk',
+  });
+  assert.ok(pick().some((c) => c.rank === 3));
+  assert.equal(pick().filter((c) => c.rank === 5).length, 1);
+  add('平票', { eventKind: 'pk', kind: 'commentary' });
+  assert.equal(pick().filter((c) => c.rank === 3).length, 1);
+  entries.length = 0;
+  add('如果没人解释，我投给3号。', { seat: 2 });
+  add('3 号玩家投给 1 号。', { kind: 'commentary', eventKind: 'vote-reveal', voter: 2, target: 0 });
+  assert.deepEqual(pick(), []);
+  entries[0].text = '我投给11号。理由是他的解释前后矛盾。';
+  assert.equal(pick()[0].rank, 5);
+  for (const text of ['他当时说“我投给11号。”', '我投给11号。我改投1号。', '我不投11号。']) {
+    entries[0].text = text;
+    assert.deepEqual(pick(), []);
+  }
+});
+test('表态索引只收录本人的发言和有资格的投票，座号使用一至十二', () => {
+  const history = zodiac.stanceHistory({
+    seat: 1,
+    speeches: [
+      { seat: 11, round: 1, sequence: 1, text: '我怀疑3号。' },
+      { seat: 1, round: 1, sequence: 2, text: '我怀疑十一号。我投给12号。' },
+    ],
+    voteHistory: [
+      {
+        round: 1,
+        stage: 'initial',
+        ballots: [
+          { seat: 11, eligible: true, target: 1 },
+          { seat: 1, eligible: true, target: 12 },
+        ],
+      },
+      { round: 1, stage: 'pk', ballots: [{ seat: 1, eligible: false, target: null }] },
+    ],
+  });
+  assert.deepEqual(
+    history.statements.map((s) => s.target),
+    [11, 12],
+  );
+  assert.deepEqual(history.myLastVotes, [{ round: 1, stage: 'initial', target: 12 }]);
+});
+for (const perspective of ['public', 'god'])
+  test(
+    '完整星座模拟局 ' + perspective + '，录制从台词首字开始、所有唱票逐笔对应且不请求配音',
+    async () => {
+      const { run, context } = show();
+      const entries = [];
+      context.recordingTranscriptBegin = (m) => {
+        entries.push({ ...m, caption: run('$("portraitCaption").textContent') });
+        return 'e' + entries.length;
+      };
+      context.recordingTranscriptEnd = () => {};
+      run(
+        'turnDelay=0;portraitMode=true;setPerspective("' +
+          perspective +
+          '");speakText=()=>{throw Error("不应发音")};game.random=(()=>{let seed=37;return ()=>((seed=seed*16807%2147483647)/2147483647)})();',
+      );
+      await run('start()');
+      assert.equal(run('runError'), '');
+      assert.equal(run('game.phase'), 'ended');
+      const lines = entries.filter((e) => e.kind === 'dialogue');
+      assert.ok(lines.length > 0);
+      assert.equal(lines.length, run('game.speechHistory.length'));
+      for (const line of lines) {
+        assert.equal(line.caption, Array.from(line.text)[0]);
+        assert.equal(line.name, zodiac.cast[line.seat].nick);
+      }
+      assert.equal(
+        entries.filter((e) => e.eventKind === 'vote-reveal').length,
+        run('game.voteHistory.flatMap(r=>r.ballots).filter(b=>b.eligible).length'),
+      );
+      assert.equal(
+        entries.filter((e) => e.eventKind === 'vote-summary').length,
+        run('game.voteHistory.length'),
+      );
+      assert.equal(
+        entries.some((e) => e.eventKind === 'night-cue'),
+        perspective === 'god',
+      );
+      assert.equal(entries.at(-1).revealedRoles.length, 12);
+      assert.equal(
+        entries.slice(0, -1).some((e) => e.revealedRoles),
+        false,
+      );
+    },
+  );
+
+test('本地嘉宾从自己的发言计算轮次，用真实票型应对质疑', () => {
+  const context = {
+    seat: 1,
+    round: 2,
+    speeches: [{ seat: 2, sequence: 1, text: '1号，你提名谁？' }],
+    voteHistory: [],
+  };
+  const line = zodiac.local(0, context, 1, null, 2);
+  assert.ok(line.startsWith(zodiac.cast[0].opening));
+  assert.match(line, /2号，你提到我了/);
+  context.speeches.push({ seat: 1, sequence: 2, text: line });
+  context.voteHistory.push({
+    stage: 'initial',
+    ballots: [{ seat: 2, eligible: true, target: 11 }],
+  });
+  const next = zodiac.local(0, context, 1, null, 2);
+  assert.match(next, /2号投给了11号/);
+  assert.ok(!zodiac.similar(line, next));
+});
