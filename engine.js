@@ -65,6 +65,7 @@
       this.roundStartAlive = this.size;
       this.settlementDestination = null;
       this.logs = [];
+      this.publicOrder = 0;
       this.knowledge = {};
       this.privateHistory = {};
       this.potions = { save: true, poison: true };
@@ -142,6 +143,7 @@
     event(text, privateEvent = false, kind, details = {}) {
       this.logs.push({
         ...details,
+        ...(!privateEvent ? { publicOrder: ++this.publicOrder } : {}),
         text,
         round: this.round,
         phase: this.phase,
@@ -456,6 +458,7 @@
       this.speechHistory.push({
         id,
         text: speech,
+        publicOrder: ++this.publicOrder,
         round: this.round,
         pk: false,
         lastWords: true,
@@ -479,7 +482,13 @@
       )
         throw Error('当前不能发言');
       if (this.speeches.some((s) => s.id === id && s.pk === !!this.pk)) throw Error('本轮已经发言');
-      const entry = { id, text: validateSpeech(text), round: this.round, pk: !!this.pk };
+      const entry = {
+        id,
+        text: validateSpeech(text),
+        round: this.round,
+        pk: !!this.pk,
+        publicOrder: ++this.publicOrder,
+      };
       this.speeches.push(entry);
       this.speechHistory.push(entry);
     }
@@ -547,6 +556,8 @@
       this.voteHistory.push({
         round: this.round,
         stage: this.voteRound === 0 ? 'initial' : 'pk',
+        decisionPublicOrder: this.publicOrder,
+        publicOrder: this.publicOrder + 1,
         ballots,
         result: needsPk ? 'pk' : eliminated === null ? 'no-exile' : 'exile',
         eliminated,
@@ -643,6 +654,7 @@
       const events = this.logs.filter((event) => !event.private);
       return {
         privateHistory: JSON.parse(JSON.stringify(this.privateHistory?.[id] || [])),
+        visiblePublicOrder: this.publicOrder,
         seat: id + 1,
         name: names[id] || String(id + 1) + '号',
         role: player.role,
@@ -694,6 +706,7 @@
         pk: this.pk?.map((item) => item + 1),
         speeches: speeches.map((item, index) => ({
           sequence: index + 1,
+          ...(Number.isInteger(item.publicOrder) ? { publicOrder: item.publicOrder } : {}),
           seat: item.id + 1,
           text: item.text,
           round: item.round,
@@ -701,6 +714,7 @@
           ...(item.lastWords ? { lastWords: true } : {}),
         })),
         publicEvents: events.map((event) => ({
+          ...(Number.isInteger(event.publicOrder) ? { publicOrder: event.publicOrder } : {}),
           round: event.round,
           phase: event.phase,
           text: event.text,

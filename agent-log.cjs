@@ -80,6 +80,16 @@ const validationRules = {
     expected: 'non_empty_string',
     reason: 'speech 发言为空或仅有空白',
   },
+  SPEECH_STYLE: {
+    field: 'speech',
+    expected: 'scene_style_constraints',
+    reason: '发言风格或场景长度约束未满足',
+  },
+  SPEECH_VOTE_ELIGIBILITY: {
+    field: 'speech',
+    expected: 'current_vote_eligibility',
+    reason: '当前投票资格与规则不符',
+  },
   SPEECH_TOO_LONG: {
     field: 'speech',
     expected: 'at_most_1400_unicode_characters',
@@ -266,7 +276,7 @@ function safeValidation(input) {
         result.fieldTypes[field] = input.fieldTypes[field];
     }
   }
-  if (input.rule === 'SPEECH_TOO_LONG') {
+  if (['SPEECH_TOO_LONG', 'SPEECH_STYLE'].includes(input.rule)) {
     for (const field of ['actualLength', 'maxLength'])
       if (Number.isSafeInteger(input[field]) && input[field] >= 0) result[field] = input[field];
   }
@@ -286,6 +296,7 @@ function safeValidation(input) {
       'SPEECH_PUBLIC_DEATH',
       'SPEECH_CHRONOLOGY',
       'SPEECH_SELF_VOTE',
+      'SPEECH_VOTE_ELIGIBILITY',
       'SPEECH_OPPORTUNITY',
       'SPEECH_REMAINING_TURNS',
     ]);
@@ -329,7 +340,7 @@ function safeValidation(input) {
 function safeSpeechAudit(input) {
   if (
     !input ||
-    ![1, 2].includes(input.version) ||
+    ![1, 2, 3].includes(input.version) ||
     !Number.isInteger(input.seat) ||
     input.seat < 1 ||
     input.seat > 12 ||
@@ -422,6 +433,11 @@ function safeSpeechAudit(input) {
 }
 
 const gameRecordFields = new Set([
+  'publicOrder',
+  'decisionPublicOrder',
+  'visiblePublicOrder',
+  'change',
+  'evidenceRefs',
   'round',
   'phase',
   'kind',
@@ -536,6 +552,35 @@ function safeEntry(entry) {
   if (result.event === 'game_completed') {
     result.source = 'browser';
     result.snapshot = safeGameSnapshot(entry.snapshot);
+  }
+  if (
+    typeof entry.previousRequestId === 'string' &&
+    /^[-a-zA-Z0-9_]{1,80}$/.test(entry.previousRequestId)
+  )
+    result.previousRequestId = entry.previousRequestId;
+  if (['manual', 'fact', 'style', 'format'].includes(entry.retryKind))
+    result.retryKind = entry.retryKind;
+  if (entry.task === 'vote' && result.event === 'action_validated') {
+    const summary = entry.decisionSummary;
+    if (
+      summary &&
+      typeof summary.text === 'string' &&
+      summary.text.trim() &&
+      Array.from(summary.text).length <= 160 &&
+      ['new_information', 'reevaluation', 'strategy', 'unchanged', 'unspecified'].includes(
+        summary.change,
+      ) &&
+      Array.isArray(summary.evidenceRefs) &&
+      summary.evidenceRefs.length <= 8 &&
+      summary.evidenceRefs.every((ref) => typeof ref === 'string')
+    )
+      result.decisionSummary = {
+        text: scrubText(summary.text),
+        change: summary.change,
+        evidenceRefs: summary.evidenceRefs.map((ref) => scrubText(ref).slice(0, 100)),
+      };
+    if (entry.decisionWarning === 'VOTE_SUMMARY_INVALID')
+      result.decisionWarning = entry.decisionWarning;
   }
   if (tasks.has(entry.task)) result.task = entry.task;
   if (Number.isInteger(entry.seat) && entry.seat >= 1 && entry.seat <= 12) result.seat = entry.seat;

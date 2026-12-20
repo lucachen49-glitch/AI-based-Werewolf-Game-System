@@ -8,26 +8,105 @@ function show(saved = new Map()) {
   const run = (code) => vm.runInContext(code, context);
   return { run, context };
 }
-test('常规、PK 和遗言使用同一轮次策略，按 Unicode 计数，第四轮后封顶', () => {
-  for (const [round, min, max, cap] of [
-    [1, 60, 100, 160],
-    [2, 70, 130, 220],
-    [3, 80, 160, 280],
-    [4, 90, 190, 340],
-    [9, 90, 190, 340],
-  ]) {
-    for (const stage of [{}, { pk: [1, 2] }, { lastWords: true }]) {
+for (const [name, stage, budgets] of [
+  [
+    '普通发言',
+    {},
+    [
+      [60, 100, 160],
+      [70, 130, 220],
+      [80, 160, 280],
+      [90, 190, 340],
+    ],
+  ],
+  [
+    'PK发言',
+    { pk: [1, 2] },
+    [
+      [40, 80, 80],
+      [40, 110, 110],
+      [40, 140, 140],
+      [40, 170, 170],
+    ],
+  ],
+  [
+    '遗言',
+    { lastWords: true },
+    [
+      [40, 120, 120],
+      [40, 160, 160],
+      [40, 180, 180],
+      [40, 180, 180],
+    ],
+  ],
+]) {
+  test(name + '独立配置各轮预算，按Unicode计数并允许短句', () => {
+    for (const round of [undefined, 0, -1, '2', 1, 2, 3, 4, 9]) {
+      const index = Number.isInteger(round) && round > 0 ? Math.min(round, 4) - 1 : 0;
+      const [min, max, limit] = budgets[index];
       const context = { seat: 1, speeches: [], round, ...stage };
-      const brief = !!(stage.pk || stage.lastWords);
-      const limit = brief ? cap / 2 : cap;
-      const suggested = brief ? '40–' + limit : min + '–' + max;
+      const policy = zodiac.speechPolicy(context);
+      assert.deepEqual([policy.min, policy.max, policy.limit], [min, max, limit]);
+      assert.deepEqual(Object.keys(policy).sort(), ['guidance', 'limit', 'max', 'min']);
+      assert.equal(typeof policy.guidance, 'string');
+      const suggested = min + '–' + max;
       const prompt = zodiac.prompt(zodiac.cast[0], context);
       assert.ok(prompt.includes(suggested) && prompt.includes(limit + '字'));
-      assert.equal(zodiac.review('🌓'.repeat(limit), context), '');
-      assert.equal(zodiac.review('我再听听。', context), '');
-      const correction = zodiac.review('🌓'.repeat(limit + 1), context);
+      assert.match(prompt, /信息不足可以更短，不要凑字数/);
+      const boundary = '🌓'.repeat(limit - 1) + '。';
+      assert.equal(zodiac.review(boundary, context), '');
+      for (const speech of [
+        '我再听听。',
+        '我认可解释，暂不追加问题。',
+        '依据现有信息，我暂时保留判断。',
+      ])
+        assert.equal(zodiac.review(speech, context), '');
+      const correction = zodiac.review(boundary + '！', context);
       assert.ok(correction.includes(suggested) && correction.includes(limit + '字以内'));
+      assert.match(correction, new RegExp('有' + (limit + 1) + '字'));
     }
+  });
+}
+test('遗言优先使用独立预算且不随隐藏身份变化', () => {
+  for (const round of [1, 2, 3, 4, 9]) {
+    const policy = zodiac.speechPolicy({ round, lastWords: true });
+    for (const role of ['狼人', '守卫', '预言家', '女巫', '猎人', '平民'])
+      assert.deepEqual(zodiac.speechPolicy({ round, lastWords: true, pk: true, role }), policy);
+  }
+});
+test('实际发言提示允许认可和收口，改票可重评旧证据并核对他人回应机会', () => {
+  const { run, context } = show();
+  run('game.start();game.phase="discussion"');
+  for (const role of ['狼人', '平民']) {
+    context.testRole = role;
+    run('game.players[0].role=testRole');
+    for (const stage of [{}, { pk: [1, 2] }, { lastWords: true }]) {
+      context.testStage = stage;
+      const prompt = run(
+        'agentMessages(0,profiles[0],"speech",{...buildAgentContext(0,"speech"),...testStage})[0].content',
+      );
+      for (const phrase of [
+        '可以简短认可已有解释、直接表态或有依据地保留判断',
+        '无需制造分歧或强行追问',
+        '对方已充分解释的问题及时收口',
+        '再次追问须指出新增事实或尚未回答的具体部分',
+        '重新评估已有证据或承认先前错误',
+        '说明变化原因，无需等待新增证据',
+        '对方尚无回应机会',
+        '不因未回答直接认定回避',
+        '允许诈身份和编角色结果等策略',
+      ])
+        assert.ok(prompt.includes(phrase), phrase);
+      assert.doesNotMatch(
+        prompt,
+        /没人点名就找一处真分歧|给一条能改变判断的依据或追问|改票须有新依据/,
+      );
+    }
+    const votePrompt = run(
+      'agentMessages(0,profiles[0],"vote",buildAgentContext(0,"vote"))[0].content',
+    );
+    assert.match(votePrompt, /重新评估已有证据或承认先前错误/);
+    assert.doesNotMatch(votePrompt, /改票须有新依据/);
   }
 });
 test('后期超长只修订一次，合法次稿完整进入字幕与记录，硬限制不变', async () => {
@@ -207,7 +286,8 @@ test('复读、点名和长度检查区分 1 号与 11 号，保留必要的短�
   assert.match(zodiac.review(text + '！', context), /太像/);
   assert.equal(zodiac.review('我投七号。', context), '');
   assert.match(zodiac.review('字'.repeat(161), context), /压缩/);
-  assert.match(zodiac.review('字'.repeat(81), { ...context, lastWords: true }), /40–80/);
+  assert.equal(zodiac.review('字'.repeat(81), { ...context, lastWords: true }), '');
+  assert.match(zodiac.review('字'.repeat(121), { ...context, lastWords: true }), /40–120/);
 });
 test('风格修订与格式和事实纠错共用一次预算，第二次合法正文原样保留', async () => {
   const { run, context } = show();

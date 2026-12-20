@@ -742,6 +742,7 @@ test('双死后公开猎人开枪者与目标，其他夜死身份及原因保�
     const view = g.context(9);
     const result = view.publicEvents.find((event) => event.kind === 'hunter-result');
     assert.deepEqual(result, {
+      publicOrder: log.publicOrder,
       round: 1,
       phase: 'hunter',
       text: log.text,

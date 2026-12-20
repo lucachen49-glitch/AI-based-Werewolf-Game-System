@@ -464,7 +464,7 @@ test('真实PK发言保留拉票意向和跨天票型枚举', () => {
     '我底牌平民，前两天分别投6、9，今天首投3。',
   ])
     assert.deepEqual(h.issues(text), [], text);
-  assert.equal(h.issues('今天我复投3。')[0]?.rule, 'SPEECH_SELF_VOTE');
+  assert.deepEqual(h.issues('今天我复投3。'), []);
   h.input.selfVoteHistory.push({ round: 3, stage: 'pk', eligible: false, target: null });
   assert.deepEqual(h.issues('我底牌平民，前两天投6、9，今天首投3，复投没有资格。'), []);
   h.input.selfVoteHistory.at(-1).eligible = true;
@@ -707,11 +707,11 @@ test('真实发言入口独立核验漏报事实，定点修订后再核验并�
   const h = speechPipeline(t, { actors: [0] });
   const running = h.start();
   await until(() => h.chat.length === 1);
-  assert.equal(h.chat[0].body.action.speechProtocolVersion, 2);
+  assert.equal(h.chat[0].body.action.speechProtocolVersion, 3);
   const context = JSON.parse(
     h.chat[0].body.messages.findLast((message) => message.role === 'user').content,
   ).context;
-  assert.equal(context.factCatalog.version, 2);
+  assert.equal(context.factCatalog.version, 3);
   const bad = '我怀疑2号，我等其他人发言以后再决定投谁。';
   localSpeech(h.chat[0], bad);
   await until(() => h.chat.length === 2);
@@ -992,4 +992,16 @@ test('已完局两类遗漏通过正式校验入口拦截并附带可修订证�
     ),
     0,
   );
+});
+
+test('实际发言校验保留首轮次轮的正确多轮票型并拦截对应错误', () => {
+  const h = validator();
+  h.input.selfVoteHistory = [
+    { round: 1, stage: 'initial', eligible: true, target: 10 },
+    { round: 2, stage: 'initial', eligible: true, target: 12 },
+    { round: 3, stage: 'initial', eligible: true, target: 4 },
+  ];
+  assert.deepEqual(h.issues('首轮我投10号，次轮投12号，第三轮投4号。'), []);
+  assert.equal(h.issues('首轮我投9号，次轮投12号，第三轮投4号。')[0]?.rule, 'SPEECH_SELF_VOTE');
+  assert.equal(h.issues('首轮我投10号，次轮投11号，第三轮投4号。')[0]?.rule, 'SPEECH_SELF_VOTE');
 });

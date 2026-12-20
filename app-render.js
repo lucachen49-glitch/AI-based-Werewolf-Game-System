@@ -737,6 +737,25 @@ function renderAction() {
       apiDetail = detail;
     }
   }
+  if (currentAPI) {
+    const notice = slowAgentNotice(currentAPI.startedAt, apiWaiting?.endedAt || currentAPI.endedAt);
+    if (notice) {
+      detail += notice;
+      apiDetail += notice;
+    }
+    const unknown =
+      apiWaiting?.resultUnknown ||
+      voting?.failed.some((item) =>
+        ['UPSTREAM_TIMEOUT', 'UPSTREAM_NETWORK_ERROR', 'AGENT_WAIT_CANCELLED'].includes(
+          item.error?.code,
+        ),
+      );
+    if (unknown) {
+      const message = ' 结果未知，供应商仍可能继续处理或计费，仅在手动重试后重新请求。';
+      detail += message;
+      apiDetail += message;
+    }
+  }
   if (Zodiac) $('actionPanel').hidden = game.phase === 'lobby' && !runError;
   if (Zodiac) {
     $('actionPanel').classList.toggle(

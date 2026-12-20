@@ -4,7 +4,7 @@
   else root.NightfallSpeechFacts = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
-  const VERSION = 2;
+  const VERSION = 3;
   const kinds = [
     'vote',
     'intention',
@@ -27,6 +27,7 @@
     'guarded',
     'wolf_target',
     'witch_victim',
+    'poisoned',
     'can_shoot',
     'had_turn',
     'responded',
@@ -81,6 +82,7 @@
           stage: record.stage,
           subjectSeat: ballot.seat,
           data: { target: ballot.target, eligible: ballot.eligible },
+          ...(Number.isInteger(record.publicOrder) ? { publicOrder: record.publicOrder } : {}),
         });
     for (const record of context.selfVoteHistory || []) {
       const id = 'vote-' + record.round + '-' + record.stage + '-' + context.seat;
@@ -102,6 +104,7 @@
         stage: stageOf(entry),
         subjectSeat: entry.seat,
         data: { sequence: entry.sequence ?? index + 1, ...(compact ? {} : { text: entry.text }) },
+        ...(Number.isInteger(entry.publicOrder) ? { publicOrder: entry.publicOrder } : {}),
       }),
     );
     (context.privateHistory || []).forEach((entry, index) =>
@@ -115,6 +118,25 @@
       }),
     );
     entries.push(...publicDeaths(context));
+    (context.publicEvents || []).forEach((entry, index) =>
+      entries.push({
+        id: 'event-' + (entry.publicOrder ?? index + 1),
+        kind: 'public_event',
+        round: entry.round,
+        stage: entry.phase,
+        ...(Number.isInteger(entry.publicOrder) ? { publicOrder: entry.publicOrder } : {}),
+        data: compact ? {} : { text: entry.text },
+      }),
+    );
+    if (context.currentVote)
+      entries.push({
+        id: 'current-vote',
+        kind: 'eligibility',
+        round: context.round,
+        stage: context.currentVote.stage,
+        subjectSeat: context.seat,
+        data: { ...context.currentVote },
+      });
     if (context.speechTurn)
       entries.push({
         id: 'current-turn',
@@ -187,6 +209,7 @@
   }
   const ruleMessages = {
     SPEECH_SELF_VOTE: '历史投票陈述与正式票型矛盾',
+    SPEECH_VOTE_ELIGIBILITY: '本人当前投票资格陈述与规则不符',
     SPEECH_PRIVATE_SOURCE: '系统通知陈述与本人可见通知矛盾',
     SPEECH_OPPORTUNITY: '发言机会陈述与实际顺序矛盾',
     SPEECH_CHRONOLOGY: '发言先后关系与实际顺序矛盾',
@@ -194,14 +217,16 @@
     SPEECH_PUBLIC_DEATH: '出局陈述与正式公开记录矛盾',
   };
   function privateActionClaim(text, value) {
-    if (/被守|被救|获救|救我|守我|守护成功|守住|守救|同守同救/u.test(text)) return false;
+    if (/被守|被救|被毒|获救|救我|守我|守护成功|守住|守救|同守同救/u.test(text)) return false;
     const action =
       value === 'guarded'
         ? /空守|守(?:护)?(?:了|过)?(?:自己|\d|[一二三四五六七八九十])/u
-        : /(?:救(?:了|过)?|解药(?:救(?:了)?)?)(?:自己|\d|[一二三四五六七八九十])/u;
+        : value === 'poisoned'
+          ? /(?:毒(?:了|过|杀)?|毒药(?:毒(?:了)?)?)(?:自己|\d|[一二三四五六七八九十])/u
+          : /(?:救(?:了|过)?|解药(?:救(?:了)?)?)(?:自己|\d|[一二三四五六七八九十])/u;
     if (!action.test(text)) return null;
     if (
-      /(?:\d{1,2}|十[一二]?|[一二三四五六七八九])号(?:玩家)?(?:说|声称|守|救|用)|[你他她](?:守|救|用)/u.test(
+      /(?:\d{1,2}|十[一二]?|[一二三四五六七八九])号(?:玩家)?(?:说|声称|守|救|毒|用)|[你他她](?:守|救|毒|用)/u.test(
         text,
       )
     )
@@ -298,6 +323,14 @@
                     data.type === 'guard-action' &&
                     targetMatches
                   );
+                case 'poisoned':
+                  return (
+                    context.role === '女巫' &&
+                    privateActionClaim(claim.text, 'poisoned') === true &&
+                    data.type === 'witch-action' &&
+                    Number.isInteger(data.poison) &&
+                    data.poison === claim.targetSeat
+                  );
                 case 'saved':
                   return (
                     context.role === '女巫' &&
@@ -339,7 +372,19 @@
                 (entry) => entry.round === claim.round && entry.target === claim.targetSeat,
               );
             if (
-              ['guarded', 'saved'].includes(claim.value) &&
+              claim.value === 'poisoned' &&
+              context.role === '女巫' &&
+              !notices.some(({ data }) => data.type === 'witch-action') &&
+              privateActionClaim(claim.text, 'poisoned') === true
+            )
+              matches = (context.potionHistory || []).some(
+                (entry) =>
+                  entry.round === claim.round &&
+                  entry.type === 'poison' &&
+                  entry.target === claim.targetSeat,
+              );
+            if (
+              ['guarded', 'saved', 'poisoned'].includes(claim.value) &&
               privateActionClaim(claim.text, claim.value) === null
             ) {
               break;
@@ -352,6 +397,7 @@
                 'guarded',
                 'wolf_target',
                 'witch_victim',
+                'poisoned',
                 'can_shoot',
               ].includes(claim.value)
             ) {
@@ -507,26 +553,26 @@
   function speechRoundReference(text, currentRound) {
     const markers = [
       ...text.matchAll(
-        /第(\d{1,2}|十[一二]?|[一二三四五六七八九])(?:轮|天|夜|晚)|前天|前两轮|昨天|昨日|上一轮|上轮|首夜|第一晚|今天|今日|本轮|这一轮|这轮|昨夜|昨晚|今夜|今晚/gu,
+        /第(\d{1,2}|十[一二]?|[一二三四五六七八九])(?:轮|天|夜|晚)|首轮|次轮|前天|前两轮|昨天|昨日|上一轮|上轮|首夜|第一晚|今天|今日|本轮|这一轮|这轮|昨夜|昨晚|今夜|今晚/gu,
       ),
     ];
     const last = markers.at(-1);
     if (!last) return null;
     if (last[1]) return speechSeatNumber(last[1]);
+    if (last[0] === '首轮') return 1;
+    if (last[0] === '次轮') return 2;
     if (/前天|前两轮/u.test(last[0])) return currentRound - 2;
     if (/昨天|昨日|上一轮|上轮/u.test(last[0])) return currentRound - 1;
     return /首夜|第一晚/u.test(last[0]) ? 1 : currentRound;
   }
 
-  function selfVoteFactIssues(sentence, context) {
+  function selfVoteFactIssues(sentence, context, warnings = []) {
     const history = context.selfVoteHistory?.length
       ? context.selfVoteHistory
       : (context.voteHistory || []).flatMap((record) => {
           const ballot = record.ballots?.find((entry) => entry.seat === context.seat);
           return ballot ? [{ round: record.round, stage: record.stage, ...ballot }] : [];
         });
-    if (/(?:号|他|她|你)[^，,]{0,6}(?:说|声称|认为|怀疑|质疑|追问|指出|问)/u.test(sentence))
-      return [];
     const number = '(\\d{1,2}|十[一二]?|[一二三四五六七八九])';
     const stages = '(?:首投|初投|复投|重投|PK(?:投票)?)';
     const action = new RegExp(
@@ -545,8 +591,13 @@
     );
     const issues = [];
     let previousRound = context.round;
+    let explicitRound = false;
     for (const claim of sentence.matchAll(action)) {
       const prefix = sentence.slice(0, claim.index);
+      const clausePrefix = prefix.split(/[，,]/u).at(-1);
+      if (/能否|是否|请.*(?:解释|说明|补充)/u.test(clausePrefix)) continue;
+      if (/(?:号|他|她|你)[^，,]{0,6}(?:说|声称|认为|怀疑|质疑|追问|指出|问)/u.test(clausePrefix))
+        continue;
       const scope = prefix + claim[0].slice(0, claim[0].length - (claim[2]?.length || 0));
       const subjects = [
         ...scope.matchAll(
@@ -554,12 +605,33 @@
         ),
       ];
       const subject = subjects.at(-1);
+      const localSubject = scope.split(/[，,：:]/u).at(-1);
+      const seatList =
+        /(?:\d{1,2}|十[一二]?|[一二三四五六七八九])号?(?:、|和|与|及)(?:\d{1,2}|十[一二]?|[一二三四五六七八九])/u;
+      const group = localSubject.match(
+        /(?:我|本人|\d{1,2}号?|十[一二]?号?|[一二三四五六七八九]号?)(?:(?:、|和|与|及)(?:我|本人|\d{1,2}号?|十[一二]?号?|[一二三四五六七八九]号?))+/u,
+      )?.[0];
+      const groupSelf =
+        !!group &&
+        (/我|本人/u.test(group) ||
+          [...group.matchAll(/\d{1,2}|十[一二]?|[一二三四五六七八九]/gu)].some(
+            (match) => speechSeatNumber(match[0]) === context.seat,
+          ));
+      if (seatList.test(localSubject) && !groupSelf) continue;
+      if (!subject && !groupSelf) {
+        warnings.push({
+          code: 'VOTE_SUBJECT_AMBIGUOUS',
+          text: sentence.trim(),
+          reason: '未能唯一确定投票主语',
+        });
+        continue;
+      }
       if (
-        !subject ||
-        (!/我|本人|自己/u.test(subject[0]) && speechSeatNumber(subject[1]) !== context.seat)
+        !groupSelf &&
+        (!subject ||
+          (!/我|本人|自己/u.test(subject[0]) && speechSeatNumber(subject[1]) !== context.seat))
       )
         continue;
-      const clausePrefix = prefix.split(/[，,]/u).at(-1);
       if (
         /明天|下一轮|下轮|下一天|准备|打算|暂定|暂时|原计划|接下来|将|会|想|希望|建议|倾向|请|请求|呼吁|没有|没|未|不是|并非/u.test(
           clausePrefix,
@@ -570,10 +642,10 @@
       if (/分别\s*$|前两天|前几天|前几轮|这几轮/u.test(clausePrefix)) continue;
       const localRound = speechRoundReference(clausePrefix, context.round);
       if (localRound === null && /之前|此前|早先|那次|当时/u.test(clausePrefix)) continue;
+      if (localRound !== null) explicitRound = true;
       const round = localRound ?? previousRound;
       previousRound = round;
       const records = history.filter((entry) => entry.round === round);
-      if (!records.length || round > context.round) continue;
       const stageText =
         claim[1] ||
         claim[3] ||
@@ -582,10 +654,39 @@
       const claimedStages = [];
       if (/首投|初投/u.test(stageText)) claimedStages.push('initial');
       if (/PK|复投|重投/iu.test(stageText)) claimedStages.push('pk');
+      if (!explicitRound && history.some((entry) => entry.round !== round)) {
+        warnings.push({
+          code: 'VOTE_ROUND_AMBIGUOUS',
+          text: sentence.trim(),
+          reason: '省略轮次且存在多轮历史票型',
+        });
+        continue;
+      }
+      if (!records.length || round > context.round) continue;
       if (!claimedStages.length) claimedStages.push(null);
       const target = claim[2] ? speechSeatNumber(claim[2]) : null;
       const ineligible = /资格/u.test(claim[4] || '');
       for (const stage of claimedStages) {
+        const stageRecords = records.filter((entry) => !stage || entry.stage === stage);
+        if (!stageRecords.length) {
+          if (round < context.round) {
+            issues.push({
+              rule: 'SPEECH_SELF_VOTE',
+              round,
+              stage: stage === 'pk' ? 'pk' : 'discussion',
+              text: sentence.trim(),
+              evidenceRefs: [],
+              expected: { timing: 'stage_not_completed' },
+            });
+            continue;
+          }
+          warnings.push({
+            code: 'VOTE_STAGE_UNRECORDED',
+            text: sentence.trim(),
+            reason: '该阶段投票尚无完成记录，保留为意向或不确定陈述',
+          });
+          continue;
+        }
         const supported = records.some(
           (entry) =>
             (!stage || entry.stage === stage) &&
@@ -834,7 +935,7 @@
     });
   }
 
-  function speechFactIssues(speech, context) {
+  function speechFactIssues(speech, context, warnings = []) {
     const issues = [];
     const text = unquotedSpeech(speech);
     const seatToken = '(\\d{1,2}|十[一二]?|[一二三四五六七八九])\\s*号';
@@ -891,7 +992,7 @@
         )
           issues.push({ rule: 'SPEECH_PRIVATE_SOURCE', ...detail });
       }
-      issues.push(...selfVoteFactIssues(sentence, context));
+      issues.push(...selfVoteFactIssues(sentence, context, warnings));
       issues.push(...speechOpportunityIssues(sentence, context, round));
 
       if (/明天|下一轮|下轮|下一天|未来/u.test(sentence)) continue;
@@ -1172,6 +1273,193 @@
     };
   }
 
+  function voteEligibilityIssues(speech, context) {
+    if (typeof context.currentVote?.eligible !== 'boolean') return [];
+    const issues = [];
+    for (const sentence of unquotedSpeech(speech).split(/[。！？!?；;\n]/u)) {
+      if (/如果|假如|可能|昨天|昨日|上轮|号说|号声称/u.test(sentence)) continue;
+      const affirmative =
+        /(?:我|本人)(?:现在|本轮|这轮|今天|PK|复投|仍|还|也|有)*有(?:复投|投票)?资格/iu.test(
+          sentence,
+        );
+      const negative =
+        /(?:我|本人)(?:现在|本轮|这轮|今天|PK|复投)*(?:没有|无|没)(?:复投|投票)?资格/iu.test(
+          sentence,
+        );
+      if (
+        (affirmative && !context.currentVote.eligible) ||
+        (negative && context.currentVote.eligible)
+      )
+        issues.push({
+          rule: 'SPEECH_VOTE_ELIGIBILITY',
+          round: context.round,
+          stage: context.currentVote.stage,
+          text: sentence.trim(),
+          evidenceRefs: ['current-vote'],
+        });
+    }
+    return issues;
+  }
+
+  // This deliberately recognizes only explicit causal links. A changed opinion
+  // or an ambiguous paraphrase cannot establish a historical contradiction.
+  function voteCausalityIssues(speech, context, warnings) {
+    const issues = [];
+    for (const sentence of unquotedSpeech(speech).split(/[。！？!?；;\n]/u)) {
+      if (/如果|假如|假设|可能|也许|现在回看|现在重估|重新评估/u.test(sentence)) continue;
+      let causal = sentence.match(
+        /(.+?)[，,]?我(?:因此|所以|才)(首投|初投|复投|投了?|选择了?)(\d{1,2}|十[一二]?|[一二三四五六七八九])号?/u,
+      );
+      // The historical action can precede its stated reason in the same sentence.
+      const retrospective = sentence.match(
+        /((?:第\d{1,2}轮|昨天|上轮)?我(?:确实|当时|此前|那时)*(首投|初投|复投|投了)(\d{1,2})号?)[，,].*?(?:但当时|当时是因为|当时因为)(.+)/u,
+      );
+      if (!causal && retrospective)
+        causal = [
+          retrospective[0],
+          retrospective[1] + '，' + retrospective[4],
+          retrospective[2],
+          retrospective[3],
+        ];
+      if (!causal) continue;
+      const round = speechRoundReference(causal[1], context.round) ?? context.round;
+      const stage = /复投/u.test(causal[2]) ? 'pk' : 'initial';
+      const record = (context.voteHistory || []).find(
+        (entry) => entry.round === round && entry.stage === stage,
+      );
+      if (!record) continue;
+      const evidenceRefs = [];
+      let late = false;
+      const decision = (context.privateHistory || []).find(
+        (entry) => entry.type === 'vote-decision' && entry.round === round && entry.stage === stage,
+      );
+      const visibleOrder = decision?.data?.visiblePublicOrder ?? record.decisionPublicOrder;
+      for (const match of causal[1].matchAll(
+        /(\d{1,2})号(?:猎人)?(?:开枪带走|开枪击杀|开枪打死|带走)(\d{1,2})号/gu,
+      )) {
+        const candidates = (context.publicEvents || []).filter(
+          (entry) =>
+            entry.kind === 'hunter-result' &&
+            entry.round === round &&
+            entry.shooter === Number(match[1]) &&
+            entry.target === Number(match[2]),
+        );
+        if (
+          candidates.length === 1 &&
+          Number.isInteger(visibleOrder) &&
+          Number.isInteger(candidates[0].publicOrder) &&
+          candidates[0].publicOrder > visibleOrder
+        ) {
+          late = true;
+          evidenceRefs.push('event-' + candidates[0].publicOrder);
+        }
+      }
+      // A completed ballot belonging to another seat is public only at tally.
+      for (const match of causal[1].matchAll(
+        /(\d{1,2})\s*号?(?:说[^，,]{0,24}?却|却|首票|首投|复投|实际|最后|最终)*投(?:了|给)?\s*(\d{1,2})号?/gu,
+      )) {
+        const seat = Number(match[1]),
+          target = Number(match[2]);
+        if (seat === context.seat) continue;
+        const ballot = record.ballots?.find((entry) => entry.seat === seat);
+        if (ballot?.eligible && ballot.target === target) {
+          evidenceRefs.push('vote-' + round + '-' + stage + '-' + seat);
+          late = true;
+        }
+      }
+      const anchors = [];
+      for (const match of causal[1].matchAll(
+        /(\d{1,2})\s*号?(?:的)?(遗言|PK|复投发言|发言|说|自称|报)/giu,
+      )) {
+        const seat = Number(match[1]);
+        const candidates = (context.speeches || []).filter(
+          (entry) =>
+            entry.round === round &&
+            entry.seat === seat &&
+            (/遗言/u.test(match[2])
+              ? entry.lastWords
+              : /PK|复投/iu.test(match[2])
+                ? entry.pk
+                : true),
+        );
+        if (candidates.length === 1) anchors.push(candidates[0]);
+      }
+      if (retrospective && /他(?:的)?(?:女巫|预言家|猎人|守卫)自述/u.test(retrospective[4])) {
+        const seat = Number(retrospective[3]);
+        const role = retrospective[4].match(/(女巫|预言家|猎人|守卫)自述/u)[1];
+        const changedTarget = retrospective[4].match(/改投(\d{1,2})号/u)?.[1];
+        const candidates = (context.speeches || []).filter(
+          (entry) =>
+            entry.round <= round &&
+            entry.seat === seat &&
+            new RegExp('我(?:是|认|自称)' + role).test(entry.text) &&
+            (!changedTarget || entry.text.includes('改投' + changedTarget + '号')),
+        );
+        if (candidates.length === 1) anchors.push(candidates[0]);
+      }
+      for (const anchor of anchors) {
+        const orderKnown = Number.isInteger(visibleOrder) && Number.isInteger(anchor.publicOrder);
+        const after = orderKnown
+          ? anchor.publicOrder > visibleOrder
+          : (stage === 'initial' && anchor.pk) ||
+            (anchor.lastWords &&
+              (record.eliminated === anchor.seat ||
+                (context.publicEvents || []).some(
+                  (entry) =>
+                    entry.round === round &&
+                    entry.kind === 'hunter-result' &&
+                    entry.target === anchor.seat,
+                )));
+        if (after) {
+          late = true;
+          evidenceRefs.push(speechRef(anchor, context.speeches.indexOf(anchor)));
+        }
+      }
+      if (late)
+        issues.push({
+          rule: 'SPEECH_CHRONOLOGY',
+          round,
+          stage,
+          text: sentence.trim(),
+          evidenceRefs,
+        });
+      else
+        warnings.push({
+          code: 'VOTE_CAUSE_UNCERTAIN',
+          text: sentence.trim(),
+          reason: '因果引用不能唯一定位到行动前后，未触发修订',
+        });
+    }
+    return issues;
+  }
+
+  function voteDecisionSummary(action, context) {
+    const summary = action?.decisionSummary;
+    const refs = new Set(catalog(context).entries.map((entry) => entry.id));
+    if (
+      !summary ||
+      typeof summary !== 'object' ||
+      Array.isArray(summary) ||
+      typeof summary.text !== 'string' ||
+      !summary.text.trim() ||
+      Array.from(summary.text).length > 160 ||
+      !['new_information', 'reevaluation', 'strategy', 'unchanged', 'unspecified'].includes(
+        summary.change,
+      ) ||
+      !Array.isArray(summary.evidenceRefs) ||
+      summary.evidenceRefs.length > 8 ||
+      summary.evidenceRefs.some((ref) => typeof ref !== 'string' || !refs.has(ref))
+    )
+      return { warning: 'VOTE_SUMMARY_INVALID' };
+    return {
+      summary: {
+        text: summary.text,
+        change: summary.change,
+        evidenceRefs: [...summary.evidenceRefs],
+      },
+    };
+  }
+
   function localAudit(action, context) {
     const startedAt = Date.now();
     const declarations = Array.isArray(action.claims) ? action.claims : [];
@@ -1226,7 +1514,12 @@
     report.warnings.push(...publicFacts.warnings);
     report.repairs = publicFacts.repairs;
     report.correctedSpeech = publicFacts.correctedSpeech;
-    const issues = [...speechFactIssues(action.speech, context), ...publicFacts.issues];
+    const issues = [
+      ...speechFactIssues(action.speech, context, report.warnings),
+      ...publicFacts.issues,
+    ];
+    issues.push(...voteEligibilityIssues(action.speech, context));
+    issues.push(...voteCausalityIssues(action.speech, context, report.warnings));
     for (const issue of report.issues) {
       const confirmed = issues.find(
         (found) => found.rule === issue.rule && found.text?.includes(issue.text),
@@ -1245,12 +1538,15 @@
           (entry) =>
             entry.kind === 'vote' &&
             entry.round === issue.round &&
+            entry.stage === (issue.stage === 'pk' ? 'pk' : 'initial') &&
             entry.subjectSeat === context.seat,
         );
         const ballot =
-          ballots.length === 1
-            ? ballots[0]
-            : ballots.find((entry) => entry.stage === (issue.stage === 'pk' ? 'pk' : 'initial'));
+          issue.expected?.timing === 'stage_not_completed'
+            ? null
+            : ballots.length === 1
+              ? ballots[0]
+              : ballots.find((entry) => entry.stage === (issue.stage === 'pk' ? 'pk' : 'initial'));
         if (ballot) {
           issue.evidenceRefs = [ballot.id];
           issue.expected = { evidenceRef: ballot.id, ...ballot.data };
@@ -1263,7 +1559,7 @@
         issue.evidenceRefs = notices.map((entry) => entry.id);
         issue.expected = { visibleNoticeRefs: issue.evidenceRefs };
       }
-      if (issue.relatedSeats) {
+      if (issue.relatedSeats && !issue.evidenceRefs?.length) {
         const speeches = evidence.entries.filter(
           (entry) => entry.kind === 'speech' && entry.round === issue.round,
         );
@@ -1284,11 +1580,11 @@
     return report;
   }
   const claimInstructions =
-    'claims仅申报需要核验的票型、系统通知、本人行动、发言机会、先后顺序和剩余发言事实。普通推理、怀疑、策略、角色主张和转述无需逐项申报。text必须逐字截取正文，每条只含一个独立事实。' +
+    'claims仅申报需要核验的票型、系统通知、本人行动、发言机会、先后顺序和剩余发言事实。普通推理、怀疑、策略、角色主张和转述无需逐项申报。text必须逐字截取正文的连续短片段，不能改写或概括，不必重复整段，每条只含一个独立事实。' +
     'kind可用vote已完成票型、intention投票意向、notification自称系统通知、opportunity发言机会、chronology先后顺序、remaining_turns本批后续发言、role_claim诈身份或角色结果、inference判断、quotation转述。' +
     'source分别使用official正式记录、public_speech公开原话、private_notice系统私有通知、player_claim玩家身份主张、inference推测。certainty使用certain确定陈述、uncertain推测、hypothetical假设。' +
     'round用绝对轮次，stage投票用initial/pk，发言用discussion/pk/lastWords，夜间用night。subjectSeat是行为者或通知接收者，targetSeat是目标，可无则null。' +
-    'value在vote用cast表示实际投向（弃票targetSeat为null），eligible/ineligible仅表示有无资格，intention用past/current/future，notification用good/wolf/saved/guarded/wolf_target/witch_victim/can_shoot，opportunity用had_turn，remaining_turns用has_following，其余null。guarded表示本人选择守护目标，saved表示本人对目标使用解药，须对应本人行动记录；被守或被救者不会因此收到系统通知。本人座号仅填写speakerSeat，无需在claims重复申报。' +
+    'value在vote用cast表示实际投向（弃票targetSeat为null），eligible/ineligible仅表示有无资格，intention用past/current/future，notification用good/wolf/saved/guarded/wolf_target/witch_victim/poisoned/can_shoot，opportunity用had_turn，remaining_turns用has_following，其余null。guarded表示本人选择守护目标，saved表示本人对目标使用解药，poisoned表示本人对目标使用毒药，witch_victim仅表示观察到狼刀目标，须对应本人行动记录；被守或被救者不会因此收到系统通知。本人座号仅填写speakerSeat，无需在claims重复申报。' +
     'affirmed为陈述肯定或否定，否定用false。evidenceRefs引用context.factCatalog.entries的id。opportunity第一个引用是被回应的锚点发言，chronology依次引用声称在前和在后的两条发言。' +
     '已有投票意向与完成投票分别申报。允许诈身份及编角色结果，引用系统通知或正式票型必须对应本人可见证据。无事实陈述时claims可为空。';
   function correction(action, report) {
@@ -1307,6 +1603,7 @@
     catalog,
     audit,
     localAudit,
+    voteDecisionSummary,
     speechFactIssues,
     claimInstructions,
     correction,

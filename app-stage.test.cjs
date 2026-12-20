@@ -78,7 +78,7 @@ test('真实请求格式含独立模型和完整规则，不向平民发送隐�
   assert.equal(req.endpoint, 'https://example.test/v1/chat/completions');
   assert.equal(req.apiKey, 'secret-test-key');
   assert.equal(JSON.stringify(req.messages).includes('secret-test-key'), false);
-  assert.equal(timeouts.includes(185000), false);
+  assert.equal(timeouts.includes(185000), true);
   assert.equal(req.purpose, 'game-action');
   assert.equal(req.action.task, 'vote');
   assert.match(req.requestId, /^agent-/);

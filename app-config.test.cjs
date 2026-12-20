@@ -898,7 +898,7 @@ test('六人与十二人旧 Agent 配置恢复后发言上限、token预算及 x
   }
 });
 
-test('对局持续等待显示请求编号和用时，连接测试仍设185秒浏览器期限', async (t) => {
+test('对局默认180秒并保留5秒传输余量，连接测试设185秒浏览器期限', async (t) => {
   const { context, timeouts } = setup();
   let release, signal;
   const sent = [];
@@ -910,7 +910,7 @@ test('对局持续等待显示请求编号和用时，连接测试仍设185秒�
   };
   const pending = vm.runInContext("decision(8,'vote')", context);
   await until(() => !!release);
-  assert.equal(timeouts.includes(185000), false);
+  assert.equal(timeouts.includes(185000), true);
   assert.equal(sent[0].purpose, 'game-action');
   assert.equal(sent[0].action.seat, 9);
   assert.match(vm.runInContext("$('actionPanel').innerHTML", context), /正在等待接口返回|停止等待/);

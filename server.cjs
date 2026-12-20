@@ -14,7 +14,7 @@ const {
 const AgentRequest = require('./agent-request.js');
 const SpeechFacts = require('./speech-facts.js');
 const Limits = require('./limits.js');
-const { randomUUID } = require('node:crypto');
+const { randomUUID, createHash } = require('node:crypto');
 const { requestAgent, requestAgentWithRetry } = require('./agent-transport.cjs');
 const { createAgentLogger, safeEntry, safeGameSnapshot } = require('./agent-log.cjs');
 const { assertSameOrigin, assertJSON } = require('./request-guard.cjs');
@@ -166,7 +166,7 @@ function validateChat(body) {
         !['狼人', '守卫', '预言家', '女巫', '猎人', '平民'].includes(body.action.role)) ||
       (body.action.speechProtocolVersion !== undefined &&
         (body.action.task !== 'speech' ||
-          ![1, SpeechFacts.VERSION].includes(body.action.speechProtocolVersion))) ||
+          ![1, 2, SpeechFacts.VERSION].includes(body.action.speechProtocolVersion))) ||
       !Number.isInteger(body.action.seat) ||
       body.action.seat < 1 ||
       body.action.seat > 12 ||
@@ -308,7 +308,8 @@ function upstreamError(status, data, reasoningEffort) {
 function upstreamNetworkError(error) {
   const code = error?.cause?.code || error?.code;
   if (code === 'UPSTREAM_PRIVATE_ADDRESS') return new ApiError(400, code, error.message);
-  if (code === 'ETIMEDOUT') return new ApiError(504, 'UPSTREAM_TIMEOUT', '连接模型接口超时，请检查网络后重试');
+  if (code === 'ETIMEDOUT')
+    return new ApiError(504, 'UPSTREAM_TIMEOUT', '连接模型接口超时，请检查网络后重试');
   if (['ERR_UPSTREAM_REDIRECT', 'ERR_AGENT_REDIRECT', 'ERR_UPSTREAM_UPGRADE'].includes(code))
     return new ApiError(502, code, '上游接口返回了不允许的重定向或协议切换，请检查接口地址。');
   if (code === 'EACCES' || code === 'EPERM')
@@ -398,6 +399,37 @@ function assistantOutputText(data) {
   return text || undefined;
 }
 
+function createStreamModeCache({ now = Date.now, ttlMs = 600000, maxEntries = 128 } = {}) {
+  const entries = new Map();
+  const identity = (endpoint, model, credential) =>
+    createHash('sha256')
+      .update(JSON.stringify([String(endpoint), model, credential || '']))
+      .digest('hex');
+  const prune = () => {
+    for (const [key, value] of entries) if (value <= now()) entries.delete(key);
+  };
+  return {
+    get(endpoint, model, credential) {
+      prune();
+      return entries.has(identity(endpoint, model, credential));
+    },
+    set(endpoint, model, credential) {
+      prune();
+      const key = identity(endpoint, model, credential);
+      entries.delete(key);
+      entries.set(key, now() + ttlMs);
+      while (entries.size > maxEntries) entries.delete(entries.keys().next().value);
+    },
+    remove(endpoint, model, credential) {
+      entries.delete(identity(endpoint, model, credential));
+    },
+    get size() {
+      prune();
+      return entries.size;
+    },
+  };
+}
+
 async function executeChat(body, options, controller, onRequest = () => {}) {
   const startedAt = Date.now(),
     gameAction = body?.purpose === 'game-action';
@@ -461,7 +493,7 @@ async function executeChat(body, options, controller, onRequest = () => {}) {
       if (diagnostic) diagnostic.credentialReadDurationMs = Date.now() - credentialStartedAt;
     }
     failurePhase = 'preparation';
-    if (gameAction && [1, SpeechFacts.VERSION].includes(body.action?.speechProtocolVersion)) {
+    if (gameAction && [1, 2, SpeechFacts.VERSION].includes(body.action?.speechProtocolVersion)) {
       const userMessage = body.messages.findLast((message) => message.role === 'user');
       try {
         speechContext = JSON.parse(userMessage?.content).context;
@@ -517,6 +549,7 @@ async function executeChat(body, options, controller, onRequest = () => {}) {
       allowedTargets: body.action?.allowedTargets,
       nightOptions: body.action?.nightOptions,
       speechProtocolVersion: body.action?.speechProtocolVersion,
+      voteProtocolVersion: body.action?.voteProtocolVersion,
     });
     if (diagnostic && requestBody.text) diagnostic.requestedFormat = requestBody.text.format.type;
     if (controller.signal.aborted) throw Object.assign(Error('Cancelled'), { name: 'AbortError' });
@@ -532,8 +565,10 @@ async function executeChat(body, options, controller, onRequest = () => {}) {
     }
     timeoutPhase = 'awaiting_upstream_headers';
     failurePhase = 'awaiting_upstream_headers';
-    const sendRequest = () =>
-      (gameAction ? options.gameFetchImpl : options.connectionFetchImpl)(endpoint, {
+    const sendRequest = () => {
+      if (controller.signal.aborted)
+        throw Object.assign(Error('Cancelled'), { name: 'AbortError' });
+      return (gameAction ? options.gameFetchImpl : options.connectionFetchImpl)(endpoint, {
         allowAgentFakeIp: body[savedAgentEndpoint] === true,
         method: 'POST',
         redirect: 'error',
@@ -548,16 +583,22 @@ async function executeChat(body, options, controller, onRequest = () => {}) {
         },
         body: JSON.stringify(requestBody),
       });
+    };
+    const cachedStream = gameAction && options.streamModes?.get(endpoint, body.model, body.apiKey);
+    if (cachedStream) requestBody.stream = true;
+    let streamFallback = false;
     let upstream = await sendRequest();
     httpStatus = upstream.status;
     timeoutPhase = 'reading_upstream_body';
     failurePhase = 'reading_upstream_body';
-    let data = await readUpstream(upstream, controller);
+    let data = await readUpstream(upstream, controller, { stream: !!cachedStream });
     if (
       gameAction &&
+      !cachedStream &&
       upstream.status === 400 &&
       upstreamError(upstream.status, data, body.reasoningEffort).code === 'PROVIDER_UPSTREAM_FAILED'
     ) {
+      streamFallback = true;
       log('retrying', 'PROVIDER_STREAM_RETRY');
       requestBody.stream = true;
       failurePhase = timeoutPhase = 'awaiting_upstream_headers';
@@ -568,13 +609,18 @@ async function executeChat(body, options, controller, onRequest = () => {}) {
     }
     responseData = data;
     failurePhase = 'validating_response';
-    if (!upstream.ok) throw upstreamError(upstream.status, data, body.reasoningEffort);
+    if (!upstream.ok) {
+      if (cachedStream || streamFallback)
+        options.streamModes?.remove(endpoint, body.model, body.apiKey);
+      throw upstreamError(upstream.status, data, body.reasoningEffort);
+    }
     if (diagnostic && ['speech', 'vote', 'night', 'hunter'].includes(body.action?.task))
       diagnostic.assistantResponse = assistantOutputText(data);
     const result = AgentRequest.gameResponse(data, {
       actionTask: gameAction ? body.action?.task : undefined,
     });
     if (controller.signal.aborted) throw Object.assign(Error('Cancelled'), { name: 'AbortError' });
+    if (streamFallback) options.streamModes?.set(endpoint, body.model, body.apiKey);
     if (diagnostic) {
       const content = AgentRequest.responseText(data);
       diagnostic.assistantResponse = content;
@@ -625,11 +671,20 @@ async function executeChat(body, options, controller, onRequest = () => {}) {
     }
     return result;
   } catch (error) {
+    if (gameAction && body?.endpoint && body?.model) {
+      try {
+        options.streamModes?.remove(
+          (options.normalizeEndpoint || normalizeEndpoint)(body.endpoint),
+          body.model,
+          body.apiKey,
+        );
+      } catch {}
+    }
     const failure = timedOut
       ? new ApiError(
           504,
           'UPSTREAM_TIMEOUT',
-          `接口等待超过 ${Math.ceil(requestTimeoutMs / 1000)} 秒，请稍后重试`,
+          `接口等待超过 ${Math.ceil(requestTimeoutMs / 1000)} 秒${gameAction ? '，结果未知，当前行动已暂停。供应商仍可能继续处理或计费，请确认后手动重试。' : '，请稍后重试'}`,
         )
       : controller.signal.aborted
         ? new ApiError(499, 'REQUEST_CANCELLED', '请求已取消')
@@ -832,6 +887,7 @@ async function handleAgentEvent(req, res, agentLogger) {
       'SPEECH_TOO_LONG',
       'AGENT_WAIT_CANCELLED',
       'AGENT_CONFIG_CHANGED',
+      'UPSTREAM_TIMEOUT',
     ]);
     if (
       !body ||
@@ -845,9 +901,11 @@ async function handleAgentEvent(req, res, agentLogger) {
     const event =
       body.code === 'ACTION_VALIDATED'
         ? 'action_validated'
-        : body.code === 'AGENT_WAIT_CANCELLED'
-          ? 'stopped'
-          : 'validation_failed';
+        : body.code === 'UPSTREAM_TIMEOUT'
+          ? 'failed'
+          : body.code === 'AGENT_WAIT_CANCELLED'
+            ? 'stopped'
+            : 'validation_failed';
     agentLogger(safeEntry({ ...body, event }));
     sendJSON(res, 200, { saved: true });
   } catch (error) {
@@ -1024,7 +1082,7 @@ async function handleImageConfig(req, res, store) {
     sendJSON(res, failure.status, { error: { code: failure.code, message: failure.message } });
   }
 }
-async function handleAgentConfig(req, res, store) {
+async function handleAgentConfig(req, res, store, gameRequestTimeoutMs) {
   try {
     if (!assertSameOrigin(req, { write: req.method === 'POST' }))
       throw new ApiError(403, 'INVALID_ORIGIN', '请从游戏本机启动地址打开 Agent 配置。');
@@ -1036,9 +1094,15 @@ async function handleAgentConfig(req, res, store) {
         res,
         200,
         loaded
-          ? { configured: true, ...loaded, storage: 'Windows 当前用户加密保存' }
+          ? {
+              configured: true,
+              ...loaded,
+              gameRequestTimeoutMs,
+              storage: 'Windows 当前用户加密保存',
+            }
           : {
               configured: false,
+              gameRequestTimeoutMs,
               profiles: null,
               savedAt: null,
               storage: 'Windows 当前用户加密保存',
@@ -1074,6 +1138,14 @@ async function handleAgentConfig(req, res, store) {
     sendJSON(res, failure.status, { error: { code: failure.code, message: failure.message } });
   }
 }
+function configuredGameTimeout() {
+  const value = process.env.NIGHTFALL_GAME_REQUEST_TIMEOUT_MS;
+  if (value === undefined) return Limits.AGENT_UPSTREAM_TIMEOUT_MS;
+  if (!/^\d+$/u.test(value))
+    throw new TypeError('NIGHTFALL_GAME_REQUEST_TIMEOUT_MS 必须为非负整数毫秒数');
+  return Number(value);
+}
+
 function createServer({
   fetchImpl = guardedFetch,
   gameFetchImpl = requestAgent,
@@ -1084,7 +1156,7 @@ function createServer({
   agentLogger = createAgentLogger(),
   agentGameLogDirectory = path.join(base, 'logs', 'agent-games'),
   upstreamTimeoutMs = Limits.AGENT_UPSTREAM_TIMEOUT_MS,
-  gameRequestTimeoutMs = 0,
+  gameRequestTimeoutMs = configuredGameTimeout(),
   maxRequestBytes = 1024 * 1024,
   speechTimeoutMs = Limits.SPEECH_UPSTREAM_TIMEOUT_MS,
   synthesizeImpl,
@@ -1098,6 +1170,15 @@ function createServer({
   agentConfigStore = createAgentConfigStore(),
   allowLoopbackUpstream = localUpstreamDefault(),
 } = {}) {
+  if (
+    !Number.isSafeInteger(gameRequestTimeoutMs) ||
+    gameRequestTimeoutMs < 0 ||
+    gameRequestTimeoutMs > 2147483000
+  )
+    throw new TypeError(
+      'NIGHTFALL_GAME_REQUEST_TIMEOUT_MS / gameRequestTimeoutMs 必须为 0 至 2147483000 的整数毫秒数',
+    );
+  const streamModes = createStreamModeCache();
   if (fetchImpl === guardedFetch)
     fetchImpl = createGuardedFetch({ allowLoopback: allowLoopbackUpstream });
   const gameTransport = gameFetchImpl;
@@ -1125,6 +1206,7 @@ function createServer({
     connectionRetryDelayMs,
     upstreamTimeoutMs,
     gameRequestTimeoutMs,
+    streamModes,
     maxRequestBytes,
     agentLogger,
     activeGameRequests,
@@ -1189,7 +1271,7 @@ function createServer({
       return;
     }
     if (name === 'api/agent-config') {
-      void handleAgentConfig(req, res, agentConfigStore);
+      void handleAgentConfig(req, res, agentConfigStore, gameRequestTimeoutMs);
       return;
     }
     if (name === 'api/agent-events') {
@@ -1281,4 +1363,4 @@ if (require.main === module) {
     console.log(`十二星座狼人杀已就绪：http://127.0.0.1:${port}`),
   );
 }
-module.exports = { createServer, normalizeEndpoint };
+module.exports = { createServer, normalizeEndpoint, createStreamModeCache };

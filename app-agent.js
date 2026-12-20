@@ -1,5 +1,18 @@
 'use strict';
 
+let gameRequestTimeoutMs = 180000;
+
+function slowAgentNotice(startedAt, endedAt) {
+  if (endedAt || !Number.isFinite(startedAt)) return '';
+  const elapsed = Date.now() - startedAt;
+  if (elapsed >= 120000)
+    return gameRequestTimeoutMs > 0
+      ? ' 请求已等待超过120秒，等待上限为' + Math.ceil(gameRequestTimeoutMs / 1000) + '秒。'
+      : ' 请求已等待超过120秒，当前未设置等待上限。';
+  if (elapsed >= 60000) return ' 请求较慢，已等待超过60秒。';
+  return '';
+}
+
 function actionBudget(task) {
   return (
     (Zodiac && Limits.ZODIAC_BUDGET?.[task]) ||
@@ -448,9 +461,18 @@ async function apiCall(
   const controller = attempt?.controller || requestController || new AbortController();
   activeRequestControllers.add(controller);
   activeRequest = controller;
-  const timer = attempt
-    ? null
-    : setTimeout(() => controller.abort(), Limits.AGENT_BROWSER_TIMEOUT_MS || 185000);
+  const waitLimit = attempt
+    ? gameRequestTimeoutMs
+      ? gameRequestTimeoutMs + 5000
+      : 0
+    : Limits.AGENT_BROWSER_TIMEOUT_MS || 185000;
+  let browserTimedOut = false;
+  const timer = waitLimit
+    ? setTimeout(() => {
+        browserTimedOut = true;
+        controller.abort();
+      }, waitLimit)
+    : null;
   try {
     if (controller.signal.aborted) throw Object.assign(Error('已取消等待'), { name: 'AbortError' });
     if (attempt) {
@@ -483,6 +505,7 @@ async function apiCall(
                 ...(attempt.task === 'speech'
                   ? { speechProtocolVersion: NightfallSpeechFacts.VERSION }
                   : {}),
+                ...(attempt.task === 'vote' ? { voteProtocolVersion: 1 } : {}),
                 seat: attempt.id + 1,
                 round: attempt.round,
                 ...(role ? { role } : {}),
@@ -530,6 +553,11 @@ async function apiCall(
       });
     return content;
   } catch (error) {
+    if (browserTimedOut)
+      throw Object.assign(
+        Error('接口等待超过本地等待上限，结果未知。供应商仍可能继续处理或计费，请确认后手动重试。'),
+        { code: 'UPSTREAM_TIMEOUT' },
+      );
     if (error.name === 'TypeError')
       throw Object.assign(Error('无法连接游戏本地服务，请确认游戏启动窗口仍在运行'), {
         code: 'UPSTREAM_NETWORK_ERROR',
@@ -636,6 +664,7 @@ function logAgentEvent(attempt, code, diagnostic = {}) {
         'SPEECH_TOO_LONG',
         'AGENT_WAIT_CANCELLED',
         'AGENT_CONFIG_CHANGED',
+        'UPSTREAM_TIMEOUT',
       ].includes(code))
   )
     return;
@@ -670,6 +699,10 @@ function logAgentEvent(attempt, code, diagnostic = {}) {
         code: validated ? 'ACTION_VALIDATED' : code,
         event: validated ? 'action_validated' : undefined,
         validatedAction,
+        decisionSummary: action?.decisionSummary,
+        decisionWarning: action?.decisionWarning,
+        previousRequestId: attempt.previousRequestId,
+        retryKind: attempt.retryKind || (attempt.retry ? 'manual' : undefined),
         jsonIssue: diagnostic.jsonIssue,
         responseChars: diagnostic.responseChars,
         validation: diagnostic.validation,
@@ -690,6 +723,9 @@ async function pauseAgentAction(id, task, error, attempt, token) {
     task,
     message: error.message,
     code: error.code || 'UPSTREAM_NETWORK_ERROR',
+    resultUnknown: ['UPSTREAM_TIMEOUT', 'UPSTREAM_NETWORK_ERROR', 'AGENT_WAIT_CANCELLED'].includes(
+      error.code,
+    ),
     requestId: attempt?.requestId,
     startedAt: attempt?.startedAt || Date.now(),
     endedAt: attempt?.endedAt || Date.now(),
@@ -763,7 +799,8 @@ async function agentStoryContext(id, signal) {
 async function decision(id, task, extra = {}, preparation = null) {
   const turnEpoch = epoch;
   let retrying = false,
-    previousFailure = false;
+    previousFailure = false,
+    previousRequestId;
   while (turnEpoch === epoch) {
     if (!retrying && !(await waitForTurn(turnEpoch, 0))) return {};
     retrying = false;
@@ -800,11 +837,20 @@ async function decision(id, task, extra = {}, preparation = null) {
         renderAction();
         return localStoryDecision(id, task, extra);
       }
-      outcome = await requestAgentDecision(id, task, extra, turnEpoch, null, previousFailure);
+      outcome = await requestAgentDecision(
+        id,
+        task,
+        extra,
+        turnEpoch,
+        null,
+        previousFailure,
+        previousRequestId,
+      );
     }
     if (turnEpoch !== epoch || outcome.cancelled) return {};
     if (outcome.error) {
       previousFailure = true;
+      previousRequestId = outcome.attempt?.requestId;
       if (!(await pauseAgentAction(id, task, outcome.error, outcome.attempt, turnEpoch))) return {};
       retrying = true;
       continue;
@@ -822,6 +868,18 @@ function buildAgentContext(id, task, extra = {}, state = game) {
     id,
     profiles.map((p, i) => name(i)),
   );
+  if (task === 'speech' || task === 'vote') {
+    context.currentVote = {
+      stage: state.pk ? 'pk' : 'initial',
+      eligible: state.canVote(id),
+      completed: state.voteHistory.some(
+        (record) => record.round === state.round && record.stage === (state.pk ? 'pk' : 'initial'),
+      ),
+    };
+    context.selfDecisionHistory = (context.privateHistory || []).filter(
+      (entry) => entry.type === 'vote-decision',
+    );
+  }
   if (Zodiac) {
     context.players.forEach((p, i) => {
       p.sign = Zodiac.cast[i].sign;
@@ -890,7 +948,9 @@ function buildAgentContext(id, task, extra = {}, state = game) {
             : null,
         pkCandidates: [...(initialVote?.pkCandidates || [])],
         pkVoteEligible:
-          pkVote?.ballots.find((entry) => entry.seat === context.seat)?.eligible ?? null,
+          round === context.round && state.pk
+            ? state.canVote(id)
+            : (pkVote?.ballots.find((entry) => entry.seat === context.seat)?.eligible ?? null),
       };
     });
     if (lastWords) context.lastWords = true;
@@ -902,6 +962,7 @@ function buildAgentContext(id, task, extra = {}, state = game) {
       .map((p) => ({ seat: p.id + 1, target: p.target === null ? null : p.target + 1 }));
   }
   context.allowedTargets = state.legalTargets(id, task);
+  if (task === 'vote') context.factCatalog = NightfallSpeechFacts.catalog(context, true);
   if (task === 'night' && state.players[id].role === '女巫') {
     const options = state.witchOptions(extra.victim ?? null);
     context.nightRules = { canSave: options.canSave, poisonAvailable: options.poisonAvailable };
@@ -962,8 +1023,8 @@ function agentMessages(id, profile, task, context, correction = '') {
         '你的座号是 ' +
         context.seat +
         ' 号，昵称见 context.name。将本人座号填入 speakerSeat 整数字段，始终用本人视角发言。正文自由开场，可以直接回应观点、表达判断，省略座号和昵称介绍。涉及自己以往的发言或投票时核对自己的座号。' +
-        'context.speechTurn 提供当前待发言顺序、本人之后的 remainingSeats、是否末位及 nextStage。末位发言结合即将进入的阶段表达判断。context.speeches 的 sequence 是实际发言顺序，核对轮次、PK、遗言及先后关系，区分尚未回应与已经作出后续回应。' +
-        'context.speechOpportunities 汇总本人各轮 completedTurns，sequence 对应公开发言顺序，stage 区分普通发言、PK、遗言。currentTurn 是本次机会及其之前最后的 sequence，pkCandidates 是公开PK候选席位，可进行PK发言。pkVoteEligible 是已记录的PK投票资格，null 表示缺少该项记录。解释未及时对跳或回应时，先核对对方身份声明后本人是否实际轮到发言，区分主动隐藏与当时没有发言机会。' +
+        'context.speechTurn 提供当前待发言顺序、本人之后的 remainingSeats、是否末位及 nextStage。末位发言结合即将进入的阶段表达判断。context.speeches 的 sequence 是实际发言顺序，核对轮次、PK、遗言及先后关系，区分尚未回应与已经作出后续回应。判断他人是否回避质疑时，结合 context.speeches 和 context.speechTurn 核对其在质疑后是否实际轮到发言。对方尚无回应机会，或质疑发生在其本轮发言结束后且尚未再轮到时，不因未回答直接认定回避。' +
+        'context.speechOpportunities 汇总本人各轮 completedTurns，sequence 对应公开发言顺序，stage 区分普通发言、PK、遗言。currentTurn 是本次机会及其之前最后的 sequence，pkCandidates 是公开PK候选席位，可进行PK发言。pkVoteEligible 是当前规则或已记录的PK投票资格，null 表示缺少该项记录。context.currentVote 给出当前阶段及本人资格，无资格时可以建议放逐谁。解释未及时对跳或回应时，先核对对方身份声明后本人是否实际轮到发言，区分主动隐藏与当时没有发言机会。' +
         '公开玩家自述、本人推测和系统私有通知要标明来源。声称收到系统通知须对应 context.privateHistory 中实际可见记录。被救者不会收到女巫救人通知。允许诈身份和编角色结果等策略，但引用系统通知和官方记录时须与实际来源一致。输出前核对 speakerSeat、通知来源、引用顺序和剩余发言。' +
         (role === '守卫'
           ? '回忆守护时以 context.guardHistory 为准。round 是所对应的夜次，target 是守护座号，为 null 表示空守。只根据记录回忆自己的守护选择，由你决定公开多少。'
@@ -973,7 +1034,7 @@ function agentMessages(id, profile, task, context, correction = '') {
           : '') +
         (Zodiac
           ? Zodiac.prompt(Zodiac.cast[id], context) +
-            'discussionFocus中的数字是公开发言sequence，分别标记自己旧发言、提到自己的发言和近期发言。'
+            'discussionFocus中的数字是公开发言sequence，包含自己旧发言、提到自己的发言、近期发言、新增信息和问题回应索引。只将本人明确认可的具体解释视为已回应，其他状态保持未确认。'
           : '像真人朋友坐在桌边玩狼人杀，用自然口语和适度停顿表达怀疑、自信或紧张，避免报告腔、重复模板、括号动作或朗读标签。平常控制在 300—500 字左右，需要解释复杂推理时可以展开，最多 1400 个 Unicode 字符。') +
         NightfallSpeechFacts.claimInstructions +
         '只返回 {"speakerSeat":本人整数座号,"speech":"中文发言","claims":[结构化原子陈述]}'
@@ -993,7 +1054,7 @@ function agentMessages(id, profile, task, context, correction = '') {
                 ? '只返回 {"target":目标座位号或null}，并遵守本角色技能限制。'
                 : task === 'hunter'
                   ? '开枪只返回 {"target":目标座位号}，目标必须来自 context.allowedTargets。放弃开枪只返回 {"target":null}。必须明确提供 target 字段。'
-                  : '只返回 {"target":目标座位号或null}，null表示弃权。';
+                  : '只返回 {"target":目标座位号或null,"decisionSummary":{"text":"不超过160字的简短决定说明","change":"new_information或reevaluation或strategy或unchanged或unspecified","evidenceRefs":["可见factCatalog中的id"]}}。null表示弃权。与最近表态不一致时，简述新信息、重新评价或策略选择，无需内部思考过程。摘要仅供本人回忆，不向其他玩家公开，不能用尚未公开的信息解释此前选择。';
   return [
     {
       role: 'system',
@@ -1135,6 +1196,14 @@ function validateAgentDecision(id, task, text, context, extra = {}) {
     !context.allowedTargets.includes(result.target)
   )
     throw invalid('目标不符合当前规则', 'INVALID_ACTION', 'TARGET_NOT_ALLOWED', 'target');
+  if (task === 'vote') {
+    const checked = NightfallSpeechFacts.voteDecisionSummary(result, context);
+    if (checked.summary) result.decisionSummary = checked.summary;
+    else {
+      delete result.decisionSummary;
+      result.decisionWarning = checked.warning;
+    }
+  }
   return {
     ...result,
     target:
@@ -1183,11 +1252,20 @@ function validateSpeechFacts(action, context, text) {
   throw error;
 }
 
-async function requestAgentDecision(id, task, extra, turnEpoch, preparation = null, retry = false) {
+async function requestAgentDecision(
+  id,
+  task,
+  extra,
+  turnEpoch,
+  preparation = null,
+  retry = false,
+  previousRequestId,
+) {
   const profile = profiles[id],
     signature = speechConfigSignature(profile);
   let attempt = startAgentAttempt(id, task, preparation);
   attempt.retry = retry;
+  attempt.previousRequestId = previousRequestId;
   try {
     if (task !== 'hunter' && !(task === 'night' && preparation)) setConnection(profile, 'testing');
     const context = buildAgentContext(id, task, extra);
@@ -1222,8 +1300,8 @@ async function requestAgentDecision(id, task, extra, turnEpoch, preparation = nu
           attempt.speechAudit = validateSpeechFacts(action, context, text);
           // A style pass shares the single validation retry. Never throw away a valid second take.
           const issue = Zodiac && !correction && Zodiac.review(action.speech, context);
-          if (issue)
-            throw actionValidationError(
+          if (issue) {
+            const error = actionValidationError(
               issue,
               'INVALID_AGENT_RESPONSE',
               'SPEECH_STYLE',
@@ -1232,6 +1310,10 @@ async function requestAgentDecision(id, task, extra, turnEpoch, preparation = nu
               context,
               text,
             );
+            error.validation.actualLength = Limits.unicodeLength(action.speech);
+            error.validation.maxLength = Zodiac.speechPolicy(context).limit;
+            throw error;
+          }
         }
         break;
       } catch (error) {
@@ -1258,7 +1340,14 @@ async function requestAgentDecision(id, task, extra, turnEpoch, preparation = nu
       attempt.endedAt = Date.now();
       logAgentEvent(attempt, validationError.code, validationError);
       endAgentAttempt(attempt);
+      const previousRequestId = attempt.requestId;
       attempt = startAgentAttempt(id, task, preparation);
+      attempt.previousRequestId = previousRequestId;
+      attempt.retryKind = validationError.speechAudit
+        ? 'fact'
+        : validationError.validation?.rule === 'SPEECH_STYLE'
+          ? 'style'
+          : 'format';
       attempt.retry = true;
     }
     attempt.endedAt = Date.now();
@@ -1559,6 +1648,7 @@ function renderVoteBatch() {
 
 function failVoteItem(batch, item, error, attempt = item.attempt) {
   if (!voteBatchCurrent(batch) || batch.locked) return;
+  clearTimeout(attempt?.waitTimer);
   item.status = error.code === 'AGENT_WAIT_CANCELLED' ? 'cancelled' : 'failed';
   item.error = error;
   item.result = null;
@@ -1586,6 +1676,7 @@ function cancelVoteBatch() {
   if (!batch) return;
   voteBatch = null;
   clearTimeout(batch.timer);
+  for (const item of Object.values(batch.items)) clearTimeout(item.attempt?.waitTimer);
   batch.wake?.();
   batch.wake = null;
   for (const controller of batch.controllers) controller.abort();
@@ -1630,6 +1721,7 @@ function retryVoteBatch() {
     item.error = null;
     item.result = null;
     item.signature = speechConfigSignature(profiles[item.id]);
+    item.previousRequestId = item.attempt?.requestId || item.previousRequestId;
     item.attempt = null;
     const task = state.batch.kind;
     const extra = { victim: state.batch.victim, firstRoundChoices: state.batch.firstRoundChoices };
@@ -1705,6 +1797,8 @@ async function submitVoteItems(batch, items) {
           sent: false,
           batch: true,
           retry: !!item.retried,
+          previousRequestId: item.previousRequestId,
+          retryKind: item.retried ? 'manual' : undefined,
         };
         item.attempt = attempt;
         attempts.set(item.id, attempt);
@@ -1763,6 +1857,7 @@ async function submitVoteItems(batch, items) {
             requestId: attempt.requestId,
             action: {
               task,
+              ...(task === 'vote' ? { voteProtocolVersion: 1 } : {}),
               seat: item.id + 1,
               round: batch.round,
               role: game.players[item.id].role,
@@ -1789,6 +1884,23 @@ async function submitVoteItems(batch, items) {
       const attempt = attempts.get(request.action.seat - 1);
       attempt.sent = true;
       trackAgentRequest(attempt);
+      if (gameRequestTimeoutMs > 0)
+        attempt.waitTimer = setTimeout(() => {
+          const item = batch.items[attempt.id];
+          if (item.attempt !== attempt || item.status !== 'pending' || !voteBatchCurrent(batch))
+            return;
+          failVoteItem(
+            batch,
+            item,
+            Object.assign(
+              Error(
+                '等待超过本地上限，结果未知。供应商仍可能继续处理或计费，请确认后手动重试未完成席位。',
+              ),
+              { code: 'UPSTREAM_TIMEOUT' },
+            ),
+            attempt,
+          );
+        }, gameRequestTimeoutMs + 5000);
     }
     const response = await fetch('/api/chat/batch', {
       method: 'POST',
@@ -1832,6 +1944,7 @@ async function submitVoteItems(batch, items) {
           return;
         }
         if (event.type === 'started') return;
+        clearTimeout(attempt.waitTimer);
         attempt.endedAt = Date.now();
         attempt.httpStatus = event.status || 200;
         trackAgentRequest(attempt, event.result?.usage);
@@ -1914,6 +2027,7 @@ async function submitVoteItems(batch, items) {
         failVoteItem(batch, item, failure, attempt);
     }
   } finally {
+    for (const attempt of attempts.values()) clearTimeout(attempt.waitTimer);
     controller.abort();
     batch.controllers.delete(controller);
     if (voteBatchCurrent(batch)) renderVoteBatch();
@@ -2023,6 +2137,18 @@ async function collectVotes(token) {
     const items = Object.values(batch.items);
     if (items.every((item) => item.status === 'done') && !paused) {
       batch.locked = true;
+      for (const item of items) {
+        game.rememberPrivate(
+          item.id,
+          'vote-decision',
+          {
+            ...item.result.decisionSummary,
+            target: item.result.target === null ? null : item.result.target + 1,
+            visiblePublicOrder: item.context.visiblePublicOrder ?? null,
+          },
+          batch.voteRound ? 'pk' : 'initial',
+        );
+      }
       const votes = Object.fromEntries(
         game
           .alive()

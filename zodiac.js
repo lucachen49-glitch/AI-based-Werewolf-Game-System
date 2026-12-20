@@ -248,8 +248,8 @@
   }
   const path = (id, mode = '') => 'assets/zodiac/' + id + (mode ? '-' + mode : '') + '.webp';
   const rounds = [
-    [60, 100, 160, '先试探、提出疑点，给出初步判断或验证方法。'],
-    [70, 130, 220, '结合上一轮的发言和票型追问变化，有身份对跳时比较双方依据。'],
+    [60, 100, 160, '依据已有信息给出初步判断，存在疑点时说明依据或验证方法。'],
+    [70, 130, 220, '结合上一轮的发言和票型核对变化，有身份对跳时比较双方依据。'],
     [80, 160, 280, '串联历轮表态、投票和身份对跳，解释关键矛盾和改票原因。'],
     [
       90,
@@ -258,17 +258,24 @@
       '必要时完整盘狼坑，对照票型变化、前后矛盾和不同身份假设，说明哪条证据决定你的选择。',
     ],
   ];
+  const lastWordsLimits = [120, 160, 180, 180];
+  const pkLimits = [80, 110, 140, 170];
   function speechPolicy({ round, lastWords, pk }) {
     const index = Number.isInteger(round) && round > 0 ? Math.min(round, rounds.length) - 1 : 0;
     const [min, max, limit, guidance] = rounds[index];
-    if (lastWords || pk)
+    if (lastWords)
       return {
         min: 40,
-        max: limit / 2,
-        limit: limit / 2,
-        guidance: lastWords
-          ? '留下最关键的判断和可供核查的线索。'
-          : '集中回应争议，解释关键票型或为自己辩护。',
+        max: lastWordsLimits[index],
+        limit: lastWordsLimits[index],
+        guidance: '留下最关键的判断和可供核查的线索。',
+      };
+    if (pk)
+      return {
+        min: 40,
+        max: pkLimits[index],
+        limit: pkLimits[index],
+        guidance: '集中回应争议，解释关键票型或为自己辩护。',
       };
     return { min, max, limit, guidance };
   }
@@ -297,7 +304,7 @@
       '字。' +
       guidance +
       '信息不足可以更短，不要凑字数。' +
-      '有人点名就接住对方最尖锐的质疑，能引用几个原字就别整段复述。没人点名就找一处真分歧，明确你更信哪边和原因。给一条能改变判断的依据或追问，别从头总结。首位缺信息时可以提出验证方法，不要虚构上文。' +
+      '有人点名时结合原话回应关键质疑，能引用几个原字就别整段复述。没有实质分歧或新问题时，可以简短认可已有解释、直接表态或有依据地保留判断，无需制造分歧或强行追问。对方已充分解释的问题及时收口，再次追问须指出新增事实或尚未回答的具体部分。首位缺信息时可以提出验证方法，不要虚构上文，也不要从头总结。' +
       '先想自己上回说了什么，改口要解释变化。不要照搬别人的比喻、开头和结尾。笑点来自本局，偶尔接梗或自嘲即可；没有机会就直接说人话。提人优先说几号。'
     );
   }
@@ -310,12 +317,70 @@
       '(?:^|[^0-9一二三四五六七八九十])(?:' + context.seat + '|' + chinese + ')\\s*号',
     );
     const ids = (rows) => rows.map((s) => s.sequence);
+    const last = mine.at(-1)?.sequence || 0;
+    const since = context.speeches.filter((entry) => entry.sequence > last);
+    const questions = context.speeches.filter((entry) =>
+      /[？?]|请.*(?:解释|说明|回应|补充)|为什么/u.test(entry.text),
+    );
+    const exchanges = questions.slice(-8).map((entry) => {
+      const addressed = (context.players || [])
+        .filter(
+          (player) =>
+            player.seat !== entry.seat &&
+            new RegExp('(?:^|[^0-9])' + player.seat + '\\s*号').test(entry.text),
+        )
+        .map((player) => player.seat);
+      const replies = context.speeches.filter(
+        (reply) =>
+          reply.sequence > entry.sequence &&
+          addressed.includes(reply.seat) &&
+          new RegExp('(?:^|[^0-9])' + entry.seat + '\\s*号').test(reply.text),
+      );
+      const uniqueQuestion =
+        addressed.length === 1 &&
+        questions.filter(
+          (question) =>
+            question.seat === entry.seat &&
+            new RegExp('(?:^|[^0-9])' + addressed[0] + '\\s*号').test(question.text),
+        ).length === 1;
+      const accepted =
+        uniqueQuestion &&
+        entry.seat === context.seat &&
+        context.speeches.find(
+          (reply) =>
+            reply.seat === context.seat &&
+            replies.some(
+              (answer) =>
+                answer.sequence < reply.sequence &&
+                new RegExp(
+                  '(?:^|[^0-9])' +
+                    answer.seat +
+                    '\\s*号(?:这(?:个|处)|的)?解释(?:我接受|能成立|我认可)(?=[，,。！？!?]|$)',
+                ).test(reply.text),
+            ),
+        );
+      return {
+        question: entry.sequence,
+        replies: ids(replies),
+        status: accepted ? 'accepted_by_self' : 'unconfirmed',
+        ...(accepted ? { acceptedAt: accepted.sequence } : {}),
+      };
+    });
     return {
       myPrevious: ids(mine.slice(-2)),
       addressedToMe: ids(
         context.speeches.filter((s) => s.seat !== context.seat && mention.test(s.text)).slice(-3),
       ),
       recent: ids(context.speeches.slice(-4)),
+      sinceMyLastSpeech: ids(since),
+      newPublicEvents: (context.publicEvents || [])
+        .filter(
+          (entry) =>
+            Number.isInteger(entry.publicOrder) &&
+            entry.publicOrder > (mine.at(-1)?.publicOrder || 0),
+        )
+        .map((entry) => 'event-' + entry.publicOrder),
+      exchanges,
     };
   }
   // Index only this seat's own public statements. A bluff is not a private system fact.
@@ -382,7 +447,7 @@
       (play[role] || '') +
       (task !== 'speech' ? '你的决策风格：' + (role === '狼人' ? c.wolf : c.good) : '') +
       (['vote', 'speech'].includes(task)
-        ? 'stanceHistory 是本人先前表态的原话索引和近期票型，不代表真实身份或私有事实。核对上下文、引用和假设，优先回应点名。改票须有新依据，若后续被问到说明变化。禁止披露内部思考过程。'
+        ? 'stanceHistory 是本人先前表态的原话索引和近期票型，不代表真实身份或私有事实。核对上下文、引用和假设，优先回应点名。可以依据新信息、重新评估已有证据或承认先前错误来调整判断和改票，说明变化原因，无需等待新增证据。禁止披露内部思考过程。'
         : '')
     );
   }
@@ -405,7 +470,9 @@
       .filter((s, i) => s.seat === context.seat || i >= context.speeches.length - 5)
       .find((s) => similar(text, s.text));
     return repeated
-      ? '与第' + repeated.sequence + '段发言太像。换个切入点，只讲新的依据或疑问。'
+      ? '与第' +
+          repeated.sequence +
+          '段发言太像。避免复述，说明判断变化或未回应的关键点，也可以简短认可已有解释。'
       : '';
   }
   // Inference contexts use 1-based seat numbers. Engine choices use zero-based ids.

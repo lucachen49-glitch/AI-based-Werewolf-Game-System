@@ -48,8 +48,18 @@ function renderPortraitAPIStatus(title, detail) {
                 : '等待接口 ' + elapsed + '秒' + (paused ? ' · 已暂停' : ''))
           : '接口等待：无';
   const status = $('portraitAPIStatus');
-  if (status.textContent !== text) status.textContent = text;
-  status.setAttribute('title', text);
+  const notice = current
+    ? slowAgentNotice(current.startedAt, apiWaiting?.endedAt || current.endedAt)
+    : '';
+  const statusText =
+    text +
+    notice +
+    (apiWaiting?.resultUnknown ||
+    voting?.failed.some((item) => item.error?.code === 'UPSTREAM_TIMEOUT')
+      ? ' · 结果未知'
+      : '');
+  if (status.textContent !== statusText) status.textContent = statusText;
+  status.setAttribute('title', statusText);
   $('portraitAPIStop').hidden = !waiting || (voting ? !voting.pending : !agentPending);
   $('portraitAPIStop').disabled = voting
     ? !voting.pending

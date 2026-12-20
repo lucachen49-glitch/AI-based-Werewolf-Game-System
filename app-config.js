@@ -300,6 +300,8 @@ function restoreAgentProfiles() {
       const response = await fetch('/api/agent-config', { cache: 'no-store' });
       const remote = await response.json().catch(() => ({}));
       if (!response.ok) throw Error(remote.error?.message || '本机 Agent 配置暂不可用');
+      if (Number.isSafeInteger(remote.gameRequestTimeoutMs) && remote.gameRequestTimeoutMs >= 0)
+        gameRequestTimeoutMs = remote.gameRequestTimeoutMs;
       agentConfigBaseSavedAt = remote.savedAt || null;
       if (remote.configured && Array.isArray(remote.profiles)) {
         const localTime = local.savedAt ? Date.parse(local.savedAt) : NaN,

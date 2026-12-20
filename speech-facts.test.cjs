@@ -429,7 +429,7 @@ for (const declarations of [
       context(),
     );
     assert.equal(report.method, 'local-rules');
-    assert.equal(report.version, 2);
+    assert.equal(report.version, 3);
     assert.equal(report.issues[0].rule, 'SPEECH_SELF_VOTE');
     assert.equal(report.issues[0].expected.target, 4);
     assert.ok(report.validationDurationMs >= 0);
@@ -466,7 +466,7 @@ test('本地审计日志保留版本、来源和分段耗时', () => {
     validationDurationMs: 2,
   });
   assert.equal(entry.event, 'speech_local_checked');
-  assert.equal(entry.speechAudit.version, 2);
+  assert.equal(entry.speechAudit.version, 3);
   assert.equal(entry.speechAudit.method, 'local-rules');
   assert.equal(entry.generationDurationMs, 1234);
   assert.equal(entry.validationDurationMs, 2);
@@ -927,4 +927,82 @@ test('信息公布后仍然施压的陈述按实际发言顺序核对，覆盖�
     Facts.localAudit({ speakerSeat: 3, speech: texts[2], claims: [] }, input).issues[0].rule,
     'SPEECH_CHRONOLOGY',
   );
+});
+
+function multiRoundVoteContext() {
+  const input = context();
+  input.round = 3;
+  input.selfVoteHistory = [
+    { round: 1, stage: 'initial', eligible: true, target: 10 },
+    { round: 2, stage: 'initial', eligible: true, target: 12 },
+    { round: 3, stage: 'initial', eligible: true, target: 4 },
+  ];
+  input.voteHistory = input.selfVoteHistory.map(({ round, stage, eligible, target }) => ({
+    round,
+    stage,
+    ballots: [{ seat: input.seat, eligible, target }],
+  }));
+  return input;
+}
+test('首轮和次轮历史枚举按对应轮次校验且保留错误目标拦截', () => {
+  for (const fallback of [false, true]) {
+    const input = multiRoundVoteContext();
+    if (fallback) delete input.selfVoteHistory;
+    const check = (speech) =>
+      Facts.localAudit({ speakerSeat: input.seat, speech, claims: [] }, input);
+    const correct = '首轮我投10号，次轮投12号，第三轮投4号。';
+    assert.deepEqual(check(correct).issues, []);
+    assert.deepEqual(check('第一轮我投10号，第二轮投12号，第三轮投4号。').issues, []);
+    for (const [from, to, target] of [
+      ['10号', '9号', 10],
+      ['12号', '11号', 12],
+      ['4号', '3号', 4],
+    ]) {
+      const issues = check(correct.replace(from, to)).issues;
+      assert.equal(issues.length, 1);
+      assert.equal(issues[0].rule, 'SPEECH_SELF_VOTE');
+      assert.equal(issues[0].expected.target, target);
+    }
+    for (const speech of [
+      '如果首轮我投9号就好了。',
+      '“首轮我投9号。”这句转述有误。',
+      '8号说我首轮投9号。',
+      '首轮我没投9号。',
+      '下一轮我想投9号。',
+    ])
+      assert.deepEqual(check(speech).issues, [], speech);
+  }
+});
+test('首轮次轮别名保留初投PK弃票及无资格的区别和最后轮次标记优先', () => {
+  const input = multiRoundVoteContext();
+  input.selfVoteHistory = [
+    { round: 1, stage: 'initial', eligible: true, target: 10 },
+    { round: 1, stage: 'pk', eligible: true, target: 11 },
+    { round: 2, stage: 'initial', eligible: true, target: null },
+    { round: 2, stage: 'pk', eligible: false, target: null },
+    { round: 3, stage: 'initial', eligible: true, target: 4 },
+  ];
+  const check = (speech) =>
+    Facts.localAudit({ speakerSeat: input.seat, speech, claims: [] }, input);
+  for (const speech of [
+    '首轮我首投10号、PK改投11号。次轮我首投弃票，PK我没有投票资格。第三轮我投4号。',
+    '首轮之后的第三轮我投4号。',
+    '第三轮之前的首轮我投10号。',
+    '首轮之后的次轮我首投弃票。',
+  ])
+    assert.deepEqual(check(speech).issues, [], speech);
+  for (const speech of [
+    '首轮我首投11号。',
+    '首轮我PK投10号。',
+    '次轮我首投12号。',
+    '次轮PK我弃票。',
+  ])
+    assert.equal(check(speech).issues[0]?.rule, 'SPEECH_SELF_VOTE', speech);
+});
+
+test('当前尚未完成的PK缺少历史票型时仅警告', () => {
+  const input = multiRoundVoteContext();
+  const report = Facts.localAudit({ speech: '第三轮我PK投4号。', claims: [] }, input);
+  assert.deepEqual(report.issues, []);
+  assert.ok(report.warnings.some((w) => w.code === 'VOTE_STAGE_UNRECORDED'));
 });

@@ -80,6 +80,125 @@ async function fixture(t, options = {}) {
     });
   return { base, endpoint, profile, post, seen };
 }
+
+test('流式恢复成功才缓存，后续直接流式且失败后清除，并隔离模型和凭据', async (t) => {
+  let failStream = false;
+  const f = await fixture(t, {
+    handler(req, res, { body }) {
+      if (!body.stream || failStream) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        return res.end(
+          JSON.stringify({ error: { type: 'upstream_error', message: 'Upstream request failed' } }),
+        );
+      }
+      res.end(JSON.stringify(agentResponse('{"target":2}')));
+    },
+  });
+  const action = { purpose: 'game-action', action: { task: 'vote', seat: 1, round: 1 } };
+  const send = async (extra = {}) => (await f.post({ ...action, ...extra })).json();
+  await send();
+  await send();
+  assert.deepEqual(
+    f.seen.map((r) => r.body.stream),
+    [false, true, true],
+  );
+  await send({ model: 'other' });
+  await send({ apiKey: 'different-test-key' });
+  assert.deepEqual(
+    f.seen.slice(3).map((r) => r.body.stream),
+    [false, true, false, true],
+  );
+  failStream = true;
+  assert.ok((await send()).error);
+  assert.equal(f.seen.at(-1).body.stream, true);
+  failStream = false;
+  await send();
+  assert.deepEqual(
+    f.seen.slice(-2).map((r) => r.body.stream),
+    [false, true],
+  );
+});
+
+test('响应头和响应体超时均暂停为未知且不重发，0允许无限等待', async (t) => {
+  for (const phase of ['headers', 'body'])
+    await t.test(phase, async (t) => {
+      const entries = [];
+      const f = await fixture(t, {
+        gameRequestTimeoutMs: 35,
+        agentLogger: (entry) => entries.push(entry),
+        handler(req, res) {
+          if (phase === 'body') {
+            res.writeHead(200);
+            res.flushHeaders();
+          }
+        },
+      });
+      const result = await (
+        await f.post({ purpose: 'game-action', action: { task: 'vote', seat: 1, round: 1 } })
+      ).json();
+      assert.equal(result.error.code, 'UPSTREAM_TIMEOUT');
+      assert.match(result.error.message, /结果未知.*计费.*手动重试/);
+      assert.equal(f.seen.length, 1);
+      assert.equal(
+        entries.at(-1).timeoutPhase,
+        phase === 'headers' ? 'awaiting_upstream_headers' : 'reading_upstream_body',
+      );
+    });
+  const f = await fixture(t, {
+    gameRequestTimeoutMs: 0,
+    handler(req, res) {
+      setTimeout(() => res.end(JSON.stringify(agentResponse('{"target":2}'))), 55);
+    },
+  });
+  assert.equal(
+    (await f.post({ purpose: 'game-action', action: { task: 'vote', seat: 1, round: 1 } })).status,
+    200,
+  );
+});
+
+test('协议兼容回退共用单个期限，超时之后不再发送', async (t) => {
+  const entries = [];
+  const f = await fixture(t, {
+    gameRequestTimeoutMs: 100,
+    agentLogger: (entry) => entries.push(entry),
+    handler(req, res, { body }) {
+      if (body.stream) return;
+      setTimeout(() => {
+        res.writeHead(400);
+        res.end(
+          JSON.stringify({ error: { type: 'upstream_error', message: 'Upstream request failed' } }),
+        );
+      }, 45);
+    },
+  });
+  const response = await f.post({
+    purpose: 'game-action',
+    requestId: 'shared-timeout',
+    action: { task: 'vote', seat: 1, round: 1 },
+  });
+  assert.equal(response.status, 504);
+  assert.equal(f.seen.length, 2);
+  const last = entries.at(-1);
+  assert.equal(last.timeoutLimitMs, 100);
+  assert.ok(last.durationMs < 145, 'fallback must consume the original deadline');
+});
+
+test('批次各席独立计时，部分成功与超时结果同时保留且无自动重试', async (t) => {
+  const f = await fixture(t, {
+    gameRequestTimeoutMs: 100,
+    handler(req, res, { body }) {
+      if (body.model === 'seat-1') res.end(JSON.stringify(agentResponse('{"target":2}')));
+    },
+  });
+  const response = await batchPost(f, batchRequests(f.profile, 3));
+  const events = (await response.text()).trim().split('\n').map(JSON.parse);
+  assert.equal(events.filter((e) => e.type === 'result').length, 1);
+  assert.equal(
+    events.filter((e) => e.type === 'error' && e.error.code === 'UPSTREAM_TIMEOUT').length,
+    2,
+  );
+  assert.equal(f.seen.length, 3);
+});
 test('仅已核验的嘉宾地址可在连接测试和对局中启用 Fake-IP', async (t) => {
   const endpoint = 'https://relay.example/v1';
   const flags = [];
@@ -1631,7 +1750,7 @@ test('对局请求达到独立超时后清理活跃状态并返回超时错误',
 });
 
 test(
-  '四类游戏行动默认持续等待响应头和响应体，完成与主动取消均释放活跃状态',
+  '四类游戏行动默认180秒等待上限，完成与主动取消均释放活跃状态',
   { timeout: 15000 },
   async (t) => {
     for (const task of ['speech', 'vote', 'night', 'hunter']) {
@@ -1673,7 +1792,7 @@ test(
             );
             await eventually(() => waiting);
             await new Promise((resolve) => setTimeout(resolve, 40));
-            assert.deepEqual(timeouts, [0]);
+            assert.deepEqual(timeouts, [180000]);
             assert.equal(
               entries.some((entry) =>
                 ['failed', 'cancelled', 'response_received'].includes(entry.event),
@@ -2317,7 +2436,7 @@ function extractedVote(text, seat) {
 
 test('本地校验覆盖空申报与误分类，正常请求只调用一次模型', async (t) => {
   for (const size of [6, 12]) {
-    for (const version of [1, 2])
+    for (const version of [1, 2, 3])
       await t.test(size + '人协议' + version, async (t) => {
         const logs = [];
         const speech = '5号可能是狼，昨天我投了1号。';
@@ -2344,7 +2463,7 @@ test('本地校验覆盖空申报与误分类，正常请求只调用一次模�
         ]);
         assert.deepEqual(f.seen[0].body.reasoning, { effort: 'high' });
         assert.equal(JSON.parse(result.choices[0].message.content).speech, speech);
-        assert.equal(result.speechAudit.version, 2);
+        assert.equal(result.speechAudit.version, 3);
         assert.equal(result.speechAudit.method, 'local-rules');
         assert.equal(result.speechAudit.issues[0].rule, 'SPEECH_SELF_VOTE');
         assert.equal(result.speechAudit.issues[0].expected.target, 4);
@@ -2419,7 +2538,7 @@ test('无效玩家上下文和协议版本在发起模型调用前拒绝', async
     { messages: [{ role: 'user', content: 'invalid' }] },
     { action: { ...request.action, seat: 5 } },
     { action: { ...request.action, round: 3 } },
-    { action: { ...request.action, speechProtocolVersion: 3 } },
+    { action: { ...request.action, speechProtocolVersion: 99 } },
     { action: { ...request.action, task: 'vote' } },
   ])
     assert.equal((await f.post({ ...request, ...change })).status, 400);

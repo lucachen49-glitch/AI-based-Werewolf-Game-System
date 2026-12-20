@@ -65,6 +65,7 @@
     allowedTargets,
     nightOptions,
     speechProtocolVersion,
+    voteProtocolVersion,
   }) {
     const body = {
       model: model.trim(),
@@ -95,7 +96,7 @@
           },
         },
       };
-    if (actionTask === 'speech' && [1, SpeechFacts.VERSION].includes(speechProtocolVersion)) {
+    if (actionTask === 'speech' && [1, 2, SpeechFacts.VERSION].includes(speechProtocolVersion)) {
       const format = body.text.format;
       format.schema.properties.claims = { type: 'array', items: SpeechFacts.claimSchema };
       format.schema.required.push('claims');
@@ -120,6 +121,23 @@
           },
         },
       };
+      if (actionTask === 'vote' && voteProtocolVersion === 1) {
+        const schema = body.text.format.schema;
+        schema.properties.decisionSummary = {
+          type: 'object',
+          properties: {
+            text: { type: 'string' },
+            change: {
+              type: 'string',
+              enum: ['new_information', 'reevaluation', 'strategy', 'unchanged', 'unspecified'],
+            },
+            evidenceRefs: { type: 'array', items: { type: 'string' } },
+          },
+          required: ['text', 'change', 'evidenceRefs'],
+          additionalProperties: false,
+        };
+        schema.required.push('decisionSummary');
+      }
     }
     if (actionTask === 'night') {
       const targetSchema = Array.isArray(allowedTargets)
