@@ -147,6 +147,37 @@ test('录制片段按顺序写入，重复上传去重，合成失败后保留�
   );
 });
 
+test('录制创建与台词导出贯通 target_platform、content_mode 和来源版本', async (t) => {
+  const { request } = await setup(t);
+  const { data: job } = await request('/api/recordings', 'POST', {
+    roomSize: 12,
+    edition: 'zodiac',
+    perspective: 'god',
+    gameId: 'g2',
+    target_platform: 'xhs',
+    content_mode: 'highlights',
+    source_version: 'g2-v1',
+  });
+  assert.equal(job.target_platform, 'xhs');
+  assert.equal(job.content_mode, 'highlights');
+  assert.equal(job.source_version, 'g2-v1');
+  const { data: transcript } = await request('/api/recordings/' + job.id + '/transcript');
+  assert.equal(transcript.manifest.contentSpec.target_platform, 'xhs');
+  assert.equal(transcript.manifest.contentSpec.content_mode, 'highlights');
+});
+
+test('录制拒绝未知平台或内容模式，避免把过期包装混入清单', async (t) => {
+  const { request } = await setup(t);
+  const result = await request('/api/recordings', 'POST', {
+    roomSize: 6,
+    target_platform: 'unknown',
+    content_mode: 'highlights',
+    source_version: 'g2-v1',
+  });
+  assert.equal(result.response.status, 400);
+  assert.match(result.data.error.message, /target_platform/);
+});
+
 test('合成恢复发现旧 WebM 少了分片时按完整分片重建', async (t) => {
   const { request, wait, root } = await setup(t, {
     transcode: (source, target) => fs.copyFile(source, target),
@@ -706,6 +737,8 @@ test('星座录制锁定十二席，v1 人物表由服务端生成，唱票来�
   for (const route of [url, url + '/json']) {
     const { data: json } = await request(route);
     assert.equal(json.version, 1);
+    assert.equal(json.eventSchemaVersion, 4);
+    assert.equal(json.entries[0].audioMode, 'caption_only');
     assert.equal(json.recordingId, data.id);
     assert.equal(json.cast.length, 12);
     assert.equal(json.cast[0].name, '小燃');
@@ -762,4 +795,190 @@ test('录制授权后裁剪超时会解锁，迟到的画面不会意外开始�
   ready();
   await new Promise(setImmediate);
   assert.equal(created, false);
+});
+
+test('v4 完局保留 WebM、稳定指纹，合成与迟到补传共用最终清单，重启不改原稿', async (t) => {
+  const fixture = require('./test-support/recording-v3.json');
+  const { eventFingerprint } = require('./recording-manifest.cjs');
+  const { request, root, wait, server } = await setup(t, {
+    transcode: async (src, dst) => fs.copyFile(src, dst),
+  });
+  const { data: job } = await request('/api/recordings', 'POST', {
+    roomSize: 12,
+    edition: 'zodiac',
+    perspective: 'public',
+  });
+  const url = '/api/recordings/' + job.id;
+  const put = (entries) => request(url + '/transcript', 'PUT', { entries });
+  const movie = path.join(root, 'tiny.mp4');
+  await run(
+    [
+      '-hide_banner',
+      '-f',
+      'lavfi',
+      '-i',
+      'color=c=blue:s=96x160:r=10',
+      '-t',
+      '3',
+      '-c:v',
+      'libx264',
+      movie,
+    ],
+    30000,
+  );
+  const media = await fs.readFile(movie);
+  await request(url + '/chunks/0', 'PUT', media);
+  await put([{ ...fixture.entries[0], eventFingerprint: 'stale' }, fixture.entries[1]]);
+  await request(url + '/finish', 'POST', { complete: true, expected: 1 });
+  const final = await wait(job.id, 'ready');
+  const file = path.join(root, job.id, 'transcript.json');
+  const check = async () => {
+    const disk = JSON.parse(await fs.readFile(file, 'utf8'));
+    assert.deepEqual(disk, (await request(url + '/transcript/json')).data);
+    assert.equal(disk.recordingStatus, 'ready');
+    assert.equal(disk.materialReady, true);
+    assert.equal(disk.releaseReady, false);
+    assert.equal(disk.manifest.complete, true);
+    assert.equal(disk.manifest.hasMp4, true);
+    assert.equal(
+      disk.manifest.mediaSha256,
+      require('node:crypto').createHash('sha256').update(media).digest('hex'),
+    );
+    for (const [i, e] of disk.entries.entries()) {
+      assert.equal(e.eventFingerprint, eventFingerprint(e));
+      assert.equal(disk.manifest.entries[i].eventFingerprint, e.eventFingerprint);
+    }
+    assert.equal(disk.entries[0].characterId, 'aries');
+    assert.equal(disk.entries[0].eventKind, 'dialogue');
+    assert.equal(disk.entries[0].audioMode, 'voice');
+    assert.equal(disk.entries[1].audioMode, 'caption_only');
+    assert.equal(disk.entries[1].target, null);
+    return disk;
+  };
+  await check();
+  assert.deepEqual(
+    await fs.readFile(path.join(root, job.id, final.filename.replace('.mp4', '.webm'))),
+    media,
+  );
+  const late = { ...fixture.entries[2], syncRevision: 4 };
+  await Promise.all([put([late]), put([{ ...late, syncRevision: 3, text: '旧稿' }]), put([late])]);
+  const disk = await check();
+  assert.equal(disk.entries.length, 3);
+  assert.equal(disk.entries[2].text, late.text);
+  await new Promise((resolve) => server.close(resolve));
+  await fs.writeFile(
+    file,
+    JSON.stringify({
+      ...disk,
+      recordingStatus: 'recording',
+      manifest: { ...disk.manifest, status: 'recording' },
+    }),
+  );
+  const recovered = createServer({ recoverVideoJobs: false, recordingOptions: { root } });
+  await new Promise((resolve) => recovered.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => recovered.close(resolve)));
+  const base = 'http://127.0.0.1:' + recovered.address().port;
+  const read = async () =>
+    (await fetch(base + url + '/transcript/json', { headers: { Origin: base } })).json();
+  assert.deepEqual(await read(), disk);
+  assert.deepEqual(JSON.parse(await fs.readFile(file, 'utf8')), disk);
+  await fs.rename(path.join(root, final.filename), path.join(root, 'held.mp4'));
+  assert.equal((await read()).materialReady, false);
+});
+
+test('未完、空转码或失败均不能交给剪辑，服务端按事件拒绝冲突', async (t) => {
+  for (const state of ['interrupted', 'empty', 'failed']) {
+    const { request, wait } = await setup(t, {
+      transcode: async (src, dst) => {
+        if (state === 'failed') throw Error('offline');
+        await fs.writeFile(dst, state === 'empty' ? '' : 'video');
+      },
+    });
+    const { data: j } = await request('/api/recordings', 'POST', {
+      roomSize: 12,
+      edition: 'zodiac',
+      perspective: 'public',
+    });
+    const url = '/api/recordings/' + j.id;
+    const entries = require('./test-support/recording-v3.json').entries;
+    for (const bad of [
+      { ...entries[0], characterId: 'pisces' },
+      { ...entries[1], target: 0 },
+      { ...entries[1], audioMode: 'voice' },
+      { ...entries[1], target: 3 },
+    ]) {
+      const r = await request(url + '/transcript', 'PUT', { entries: [bad] });
+      assert.equal(r.response.status, 400);
+      assert.ok(JSON.stringify(r.data).includes(bad.id));
+    }
+    await request(url + '/transcript', 'PUT', { entries });
+    await request(url + '/chunks/0', 'PUT', Buffer.from('raw'));
+    await request(url + '/finish', 'POST', { complete: state !== 'interrupted', expected: 1 });
+    await wait(j.id, state === 'interrupted' ? 'ready' : 'failed');
+    const result = (await request(url + '/transcript')).data;
+    assert.equal(result.materialReady, false);
+    assert.equal(result.releaseReady, false);
+    assert.equal(result.manifest.complete, false);
+  }
+});
+
+test('实测分页保留首末显示、暂停扣时、逐字更新和快速换句边界', async () => {
+  const input = await fs.readFile('recording.js', 'utf8');
+  let now = 5000;
+  const context = vm.createContext({
+    Date: { now: () => now },
+    AbortSignal,
+    localStorage: { getItem: () => null, setItem() {} },
+    console,
+  });
+  const run = (s) => vm.runInContext(s, context);
+  run(input);
+  run(
+    "activeRecording={id:'demo',started:5000,transcriptEntries:[]};recordingTranscriptSync=()=>Promise.resolve();const a=recordingTranscriptBegin({text:'🙂10号，投12。'});recordingTranscriptCaption(a,{start:0,end:6,text:'🙂'})",
+  );
+  now += 70;
+  run(
+    "recordingTranscriptCaption(a,{start:0,end:6,text:'🙂10号，'});recordingSetPauseReason('test',true)",
+  );
+  now += 250;
+  run(
+    "recordingSetPauseReason('test',false);recordingTranscriptCaption(a,{start:6,end:10,text:'投12。'})",
+  );
+  now += 30;
+  run(
+    "recordingTranscriptEnd(a);const b=recordingTranscriptBegin({text:'下一句'});recordingTranscriptCaption(b,{start:0,end:3,text:'下'});recordingTranscriptCaption(a,{start:6,end:10,text:'投'})",
+  );
+  now += 10;
+  run('recordingTranscriptEnd(b)');
+  const [a, b] = JSON.parse(run('JSON.stringify(activeRecording.transcriptEntries)'));
+  assert.deepEqual(a.captionPages, [
+    { start: 0, end: 6, text: '🙂10号，', firstMs: 0, lastMs: 70 },
+    { start: 6, end: 10, text: '投12。', firstMs: 70, lastMs: 100 },
+  ]);
+  assert.equal(b.captionPages[0].end, 1);
+  assert.equal(b.captionPages[0].text, '下');
+  assert.equal(b.captionPages[0].lastMs, 110);
+});
+
+test('星座完局预期数量防止末批丢失时过早就绪，补齐自动恢复', async (t) => {
+  const { request, wait } = await setup(t, {
+    transcode: async (src, dst) => fs.copyFile(src, dst),
+  });
+  const { data: j } = await request('/api/recordings', 'POST', {
+    roomSize: 12,
+    edition: 'zodiac',
+    perspective: 'public',
+  });
+  const url = '/api/recordings/' + j.id;
+  const entries = require('./test-support/recording-v3.json').entries;
+  await request(url + '/chunks/0', 'PUT', Buffer.from('demo'));
+  await request(url + '/transcript', 'PUT', { entries: entries.slice(0, 2) });
+  await request(url + '/finish', 'POST', { complete: true, expected: 1, expectedEvents: 3 });
+  assert.equal((await wait(j.id, 'ready')).materialReady, false);
+  await request(url + '/transcript', 'PUT', { entries: [entries[2]] });
+  assert.equal((await request(url + '/transcript')).data.materialReady, true);
+  assert.equal(
+    (await request(url + '/transcript', 'PUT', { recordingId: 'other', entries })).response.status,
+    400,
+  );
 });

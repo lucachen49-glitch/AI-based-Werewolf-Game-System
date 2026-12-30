@@ -547,6 +547,13 @@ function safeEntry(entry) {
   };
   if (typeof entry.requestId === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(entry.requestId))
     result.requestId = entry.requestId;
+  if (
+    typeof entry.logicalActionId === 'string' &&
+    /^[a-zA-Z0-9_-]{1,100}$/.test(entry.logicalActionId)
+  )
+    result.logicalActionId = entry.logicalActionId;
+  if (Number.isSafeInteger(entry.attemptNumber) && entry.attemptNumber >= 0)
+    result.attemptNumber = entry.attemptNumber;
   if (typeof entry.gameId === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(entry.gameId))
     result.gameId = entry.gameId;
   if (result.event === 'game_completed') {
@@ -560,6 +567,8 @@ function safeEntry(entry) {
     result.previousRequestId = entry.previousRequestId;
   if (['manual', 'fact', 'style', 'format'].includes(entry.retryKind))
     result.retryKind = entry.retryKind;
+  if (['timeout', 'network', 'format', 'validation'].includes(entry.failureType))
+    result.failureType = entry.failureType;
   if (entry.task === 'vote' && result.event === 'action_validated') {
     const summary = entry.decisionSummary;
     if (

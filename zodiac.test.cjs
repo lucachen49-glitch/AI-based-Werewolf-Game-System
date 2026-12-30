@@ -13,10 +13,10 @@ for (const [name, stage, budgets] of [
     '普通发言',
     {},
     [
-      [60, 100, 160],
-      [70, 130, 220],
-      [80, 160, 280],
-      [90, 190, 340],
+      [40, 70, 70],
+      [60, 100, 100],
+      [80, 120, 120],
+      [80, 150, 150],
     ],
   ],
   [
@@ -109,6 +109,239 @@ test('实际发言提示允许认可和收口，改票可重评旧证据并核�
     assert.doesNotMatch(votePrompt, /改票须有新依据/);
   }
 });
+test('各角色实际发言和投票收到讨论指导，狼人残局提醒不进入其他角色或任务', () => {
+  const { run, context } = show();
+  run('game.start()');
+  const discussion = '出现新的已公开票型或行动后';
+  const endgame = '接近终局时，先结合 context.players';
+  for (const role of ['狼人', '守卫', '预言家', '女巫', '猎人', '平民']) {
+    context.strategyRole = role;
+    run('game.players[0].role=strategyRole');
+    for (const stage of [
+      { phase: 'discussion', pk: null },
+      { phase: 'voting', pk: [0, 1] },
+      { phase: 'lastWords', pk: null },
+    ]) {
+      context.strategyStage = stage;
+      run(
+        'game.phase=strategyStage.phase;game.pk=strategyStage.pk;game.lastWordsQueue=[0];game.lastWordsDestination="night"',
+      );
+      for (const task of ['speech', 'vote']) {
+        context.strategyTask = task;
+        const { prompt, input, unchanged } = JSON.parse(
+          run(`JSON.stringify((()=>{
+            const c=buildAgentContext(0,strategyTask), before=JSON.stringify(c);
+            const messages=agentMessages(0,profiles[0],strategyTask,c);
+            return {prompt:messages[0].content,input:JSON.parse(messages[1].content),unchanged:before===JSON.stringify(c)};
+          })())`),
+        );
+        for (const phrase of [
+          discussion,
+          '谁推动放逐、各自承担的行动风险、可能收益',
+          '已充分回应且本人认可的旧争议可以简短收口',
+          '同票只作为关系线索',
+          '独立同判、倒钩和好人犯错',
+          '不能仅凭同票确定阵营',
+          '没有已公开票型或有效新线索时，可以直接表态或保留判断',
+          '不必虚构证据、制造分歧或追问',
+          '重新评估已有证据或承认先前错误',
+        ])
+          assert.ok(prompt.includes(phrase), role + '/' + task + '/' + stage.phase + '/' + phrase);
+        assert.equal(prompt.split(discussion).length - 1, 1);
+        assert.equal(prompt.includes(endgame), role === '狼人');
+        assert.equal(unchanged, true);
+        assert.deepEqual(input.context.voteHistory, []);
+        assert.equal(input.context.round, 1);
+        if (role === '狼人') {
+          for (const phrase of [
+            '屠边胜负条件、本人可见私有信息和公开身份声明',
+            '公开身份主张可能有诈，不能直接当成真实身份',
+            '不要假设未获知的他人身份',
+            '仍可认错、撤回身份、改票、弃票或策略性欺骗',
+            '无需强制悍跳或套用固定出人结论',
+          ])
+            assert.ok(prompt.includes(phrase), phrase);
+        }
+        if (task === 'speech') {
+          assert.ok(prompt.includes('无需制造分歧或强行追问'));
+          assert.ok(prompt.includes('允许诈身份和编角色结果等策略'));
+          const expectedStage =
+            stage.phase === 'lastWords' ? 'lastWords' : stage.pk ? 'pk' : 'discussion';
+          assert.equal(input.context.speechTurn.stage, expectedStage);
+        }
+      }
+    }
+    run('game.phase="night";game.pk=null');
+    for (const task of ['night', 'hunter']) {
+      context.strategyTask = task;
+      const prompt = run(
+        'agentMessages(0,profiles[0],strategyTask,buildAgentContext(0,strategyTask))[0].content',
+      );
+      assert.ok(!prompt.includes(discussion));
+      assert.ok(!prompt.includes(endgame));
+    }
+  }
+});
+
+// Fixed excerpts from the completed game reviewed on 2026-12-20, without reading live logs.
+function strategyFixture(round, livingSeats) {
+  const { run, context } = show();
+  context.strategyRoles = [
+    '狼人',
+    '预言家',
+    '猎人',
+    '狼人',
+    '狼人',
+    '狼人',
+    '女巫',
+    '平民',
+    '平民',
+    '平民',
+    '守卫',
+    '平民',
+  ];
+  context.strategyRound = round;
+  context.strategyLiving = livingSeats;
+  run(`game.start();game.phase="discussion";game.round=strategyRound;
+    game.players.forEach((p,i)=>{p.role=strategyRoles[i];p.alive=strategyLiving.includes(i+1)});
+    game.logs=[];game.speechHistory=[];game.speeches=[];game.publicOrder=0;`);
+  return { run, context };
+}
+
+test('第三天分票公布后的提示保留公开票型，未把狼队或他人用药信息注入好人上下文', () => {
+  const { run, context } = strategyFixture(4, [1, 3, 4, 9, 12]);
+  context.strategyBallots = [
+    [1, 11],
+    [3, null],
+    [4, 11],
+    [5, 11],
+    [7, 5],
+    [9, 4],
+    [11, 5],
+    [12, 4],
+  ];
+  run(`game.voteHistory=[{round:3,stage:"initial",decisionPublicOrder:45,publicOrder:46,
+    ballots:strategyBallots.map(([seat,target])=>({seat,target,eligible:true})),
+    result:"exile",eliminated:11,pkCandidates:[]}];
+    game.logs=[{publicOrder:50,round:4,phase:"discussion",text:"天亮了。5 号、7 号玩家昨夜出局。"}];
+    game.publicOrder=50;
+    game.privateHistory[0]=[{round:4,phase:"night",type:"wolf-choice",stage:"initial",data:{target:7}}];
+    game.privateHistory[6]=[{round:4,phase:"night",type:"witch-action",stage:"action",data:{save:false,poison:5}}];
+    game.privateHistory[10]=[{round:3,phase:"night",type:"guard-action",stage:"action",data:{target:7}}];`);
+  for (const id of [0, 8, 11]) {
+    context.strategyId = id;
+    for (const task of ['speech', 'vote']) {
+      context.strategyTask = task;
+      const [system, user] = JSON.parse(
+        run(
+          'JSON.stringify(agentMessages(strategyId,profiles[strategyId],strategyTask,buildAgentContext(strategyId,strategyTask)))',
+        ),
+      );
+      const c = JSON.parse(user.content).context;
+      assert.deepEqual(
+        c.voteHistory[0].ballots.map(({ seat, target }) => [seat, target]),
+        context.strategyBallots,
+      );
+      assert.deepEqual(
+        c.players.filter((p) => p.alive).map((p) => p.seat),
+        [1, 3, 4, 9, 12],
+      );
+      assert.ok(c.players.every((p) => !Object.hasOwn(p, 'role')));
+      assert.ok(system.content.includes('同票只作为关系线索'));
+      assert.equal(c.publicEvents[0].text, '天亮了。5 号、7 号玩家昨夜出局。');
+      assert.doesNotMatch(user.content, /witch-action|guard-action|poison/);
+      if (id === 0) {
+        assert.deepEqual(c.wolfTeammates, [4, 5, 6]);
+        assert.equal(c.privateHistory[0].data.target, 7);
+      } else {
+        assert.equal(c.role, '平民');
+        assert.deepEqual(c.privateHistory, []);
+        assert.equal(Object.hasOwn(c, 'wolfTeammates'), false);
+        assert.equal(Object.hasOwn(c, 'wolfAttackHistory'), false);
+        assert.doesNotMatch(user.content, /wolf-choice/);
+      }
+    }
+  }
+});
+
+test('三人残局复用存活与身份声明，自己的角色和狼队信息继续隔离', () => {
+  const { run, context } = strategyFixture(5, [1, 3, 12]);
+  run(`game.speechHistory=[
+    {id:2,round:4,pk:false,publicOrder:52,text:"我是猎人。"},
+    {id:11,round:5,pk:false,publicOrder:62,text:"我仍是平民。1号请明确身份。"}
+  ];game.publicOrder=62;`);
+  const wolfSpeech = JSON.parse(
+    run('JSON.stringify(agentMessages(0,profiles[0],"speech",buildAgentContext(0,"speech")))'),
+  );
+  const wolfContext = JSON.parse(wolfSpeech[1].content).context;
+  assert.equal(wolfContext.role, '狼人');
+  assert.deepEqual(wolfContext.wolfTeammates, [4, 5, 6]);
+  assert.deepEqual(
+    wolfContext.players.filter((p) => p.alive).map((p) => p.seat),
+    [1, 3, 12],
+  );
+  assert.deepEqual(
+    wolfContext.speeches.map((s) => [s.seat, s.text]),
+    [
+      [3, '我是猎人。'],
+      [12, '我仍是平民。1号请明确身份。'],
+    ],
+  );
+  assert.ok(wolfSpeech[0].content.includes('比较不同身份说法与当前局面能否相容'));
+  run(
+    'game.speechHistory.push({id:0,round:5,pk:false,publicOrder:63,text:"我是平民。"});game.publicOrder=63',
+  );
+  for (const [id, role] of [
+    [2, '猎人'],
+    [11, '平民'],
+  ]) {
+    context.strategyId = id;
+    const [system, user] = JSON.parse(
+      run(
+        'JSON.stringify(agentMessages(strategyId,profiles[strategyId],"vote",buildAgentContext(strategyId,"vote")))',
+      ),
+    );
+    const c = JSON.parse(user.content).context;
+    assert.equal(c.role, role);
+    assert.deepEqual(
+      c.speeches.map((s) => s.seat),
+      [3, 12, 1],
+    );
+    assert.equal(c.speeches.at(-1).text, '我是平民。');
+    assert.ok(c.players.every((p) => !Object.hasOwn(p, 'role')));
+    assert.equal(Object.hasOwn(c, 'wolfTeammates'), false);
+    assert.ok(!system.content.includes('接近终局时，先结合 context.players'));
+    assert.ok(system.content.includes('出现新的已公开票型或行动后'));
+  }
+});
+
+test('残局策略提醒不拦截合法诈身份、撤回或弃票，也不增加请求', async () => {
+  for (const speech of [
+    '我是平民，今天倾向投12号。',
+    '我收回猎人身份，暂时保留判断。',
+    '我认可解释，今天弃票。',
+  ]) {
+    const { run, context } = strategyFixture(5, [1, 3, 12]);
+    let calls = 0;
+    context.reply = async () => {
+      calls++;
+      return JSON.stringify({ speakerSeat: 1, speech, claims: [] });
+    };
+    const result = await run('apiCall=reply;requestAgentDecision(0,"speech",{},epoch)');
+    assert.equal(result.action?.speech, speech);
+    assert.equal(calls, 1);
+  }
+  const { run, context } = strategyFixture(5, [1, 3, 12]);
+  let calls = 0;
+  context.reply = async () => {
+    calls++;
+    return JSON.stringify({ target: null });
+  };
+  const result = await run('apiCall=reply;requestAgentDecision(0,"vote",{},epoch)');
+  assert.equal(result.action?.target, null);
+  assert.equal(calls, 1);
+});
+
 test('后期超长只修订一次，合法次稿完整进入字幕与记录，硬限制不变', async () => {
   const { run, context } = show();
   const text = '我想再核对一下大家的判断。'.repeat(30);
@@ -125,7 +358,7 @@ test('后期超长只修订一次，合法次稿完整进入字幕与记录，�
     attempts.map((a) => a[1]),
     [12000, 12000],
   );
-  assert.match(attempts[1][0], /压缩到340字以内/);
+  assert.match(attempts[1][0], /压缩到150字以内/);
   context.body = text;
   assert.equal(run('addSpeech(0,body);transcript.at(-1).text'), text);
   assert.equal(run('NightfallObserver.speechSegments(body).map(x=>x.text).join("")'), text);
@@ -253,7 +486,7 @@ test('十二席共享可见星座，私有角色隔离，提示词和模拟发�
         c.seat +
         ',"speech"))[0].content',
     );
-    assert.ok(prompt.includes(c.title) && prompt.includes('60–100') && !prompt.includes('300—500'));
+    assert.ok(prompt.includes(c.title) && prompt.includes('40–70') && !prompt.includes('300—500'));
     assert.ok(prompt.includes(context.role === '狼人' ? c.wolf : c.good));
     assert.ok(zodiac.prompt(c, { ...context, pk: true }).includes('40–80'));
     const line = run('localDecision(' + c.seat + ',"speech").speech');
@@ -446,4 +679,37 @@ test('本地嘉宾从自己的发言计算轮次，用真实票型应对质疑',
   const next = zodiac.local(0, context, 1, null, 2);
   assert.match(next, /2号投给了11号/);
   assert.ok(!zodiac.similar(line, next));
+});
+
+test('录制实测无对白、两位座号与旁白翻页，末页可按 UTF-16 区间还原', async () => {
+  const { run, context } = show();
+  const seen = [];
+  context.recordingTranscriptBegin = (e) => {
+    seen.push({ ...e, pages: new Map() });
+    return String(seen.length);
+  };
+  context.recordingTranscriptCaption = (id, frame) => {
+    const entry = seen[Number(id) - 1];
+    assert.equal(entry.text.slice(frame.start, frame.start + frame.text.length), frame.text);
+    entry.pages.set(frame.start, frame.text);
+  };
+  context.recordingTranscriptEnd = () => {};
+  run(
+    'presentationWait=async(ms,token,valid,ignore,onProgress)=>{for(let i=0;i<=200;i++) onProgress?.(i/200);return true}',
+  );
+  run(
+    'turnDelay=0;portraitMode=true;setPerspective("god");game.random=(()=>{let seed=37;return ()=>((seed=seed*16807%2147483647)/2147483647)})();',
+  );
+  await run('start()');
+  assert.equal(run('runError'), '');
+  assert.ok(seen.some((e) => e.kind === 'dialogue' && e.pages.size > 1));
+  assert.ok(seen.some((e) => e.kind === 'commentary' && e.pages.size > 1));
+  for (const e of seen) {
+    assert.equal([...e.pages.values()].join(''), e.text);
+    if (e.eventKind === 'vote-reveal') assert.equal(e.audioMode, 'caption_only');
+  }
+  const obs = require('./observer.js');
+  const parts = obs.speechSegments('🙂这是接近分页边缘的一段很长很长的文字12号。');
+  assert.equal(obs.captionFrame(parts, 0, 1).text, '🙂');
+  assert.ok(!parts.some((part) => part.text.endsWith('1')));
 });

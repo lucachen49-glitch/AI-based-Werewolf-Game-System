@@ -85,7 +85,67 @@
       this.voteHistory = [];
       this.speeches = [];
       this.speechHistory = [];
+      this.decisionHistory = [];
+      this.wolfNegotiation = {
+        enabled: false,
+        maxRounds: 2,
+        budget: 3,
+        sessions: {},
+      };
       return this;
+    }
+    configureWolfNegotiation({ enabled = false, maxRounds = 2, budget = 3 } = {}) {
+      this.wolfNegotiation = {
+        enabled: Boolean(enabled),
+        maxRounds: Math.max(0, Math.min(4, Number(maxRounds) || 0)),
+        budget: Math.max(0, Math.min(12, Number(budget) || 0)),
+        sessions: {},
+      };
+      return {
+        enabled: this.wolfNegotiation.enabled,
+        maxRounds: this.wolfNegotiation.maxRounds,
+        budget: this.wolfNegotiation.budget,
+      };
+    }
+    startWolfNegotiation(round = this.round) {
+      const wolves = this.alive().filter((p) => p.role === '狼人').map((p) => p.id);
+      const current = this.wolfNegotiation.sessions[round];
+      if (current) return JSON.parse(JSON.stringify(current));
+      const session = {
+        round,
+        mode: this.wolfNegotiation.enabled ? 'experimental' : 'classic',
+        wolfIds: wolves,
+        messages: [],
+        used: 0,
+        finalized: null,
+      };
+      this.wolfNegotiation.sessions[round] = session;
+      return JSON.parse(JSON.stringify(session));
+    }
+    recordWolfMessage(round, sender, content, recipients = []) {
+      const session = this.startWolfNegotiation(round);
+      if (!this.wolfNegotiation.enabled) throw Error('经典模式关闭狼队私密协商');
+      if (session.used >= this.wolfNegotiation.budget) throw Error('狼队协商预算已用尽');
+      if (session.finalized || round !== this.round || !this.players[sender]?.alive ||
+          session.messages.filter(m => m.sender === sender).length >= this.wolfNegotiation.maxRounds)
+        throw Error('当前协商已结束或达到轮数上限');
+      if (!session.wolfIds.includes(sender)) throw Error('只有狼人可以协商');
+      const text = String(content || '').trim();
+      const targetIds = [...new Set(recipients.filter((id) => session.wolfIds.includes(id) && this.players[id]?.alive))];
+      if (!text || text.length > 240 || !targetIds.length) throw Error('狼队协商消息无效');
+      const row = { id: `${round}-${session.messages.length + 1}`, round, sender, recipients: targetIds, content: text };
+      const target = this.wolfNegotiation.sessions[round];
+      target.messages.push(row);
+      target.used += 1;
+      return JSON.parse(JSON.stringify(row));
+    }
+    finalizeWolfNegotiation(round, actionId, choices = {}) {
+      const session = this.startWolfNegotiation(round);
+      if (session.finalized) return JSON.parse(JSON.stringify(session.finalized));
+      const safeChoices = Object.fromEntries(session.wolfIds.map((id) => [id, choices[id] ?? null]));
+      const result = { round, actionId: String(actionId || `${round}-final`), choices: safeChoices };
+      this.wolfNegotiation.sessions[round].finalized = result;
+      return JSON.parse(JSON.stringify(result));
     }
     rememberPrivate(id, type, data, stage = 'action') {
       this.privateHistory ||= {};
@@ -96,6 +156,8 @@
         )
       )
         return;
+      const kind={'seer-action':'seer','wolf-choice':'wolf','guard-action':'guard','witch-action':'witch','hunter-action':'hunter'}[type];
+      if(kind) this.recordAction(id,kind,data.target??data.poison??null,stage,data);
       history.push({
         round: this.round,
         phase: this.phase,
@@ -103,6 +165,60 @@
         stage,
         data: JSON.parse(JSON.stringify(data)),
       });
+    }
+    recordAction(id,action,targetSeat,stage,details={}){
+      const actorSeat=id+1;
+      if(this.decisionHistory.some(x=>x.actorSeat===actorSeat&&x.round===this.round&&x.action===action&&x.stage===stage))return;
+      const prior=this.privateHistory?.[id]?.find(x=>x.round===this.round&&x.type==='vote-decision'&&x.stage===stage);
+      const label={wolf:'狼刀选择',guard:'守护',seer:'查验',hunter:'开枪',witch:details.save?'使用解药':details.poison?'使用毒药':'未用药',vote:'投票'}[action];
+      const latest=[...this.logs,...this.speechHistory].filter(e=>!e.private&&e.publicOrder<=this.publicOrder)
+        .sort((a,b)=>b.publicOrder-a.publicOrder)[0];
+      const refs=latest?[typeof latest.id==='string'?latest.id:'public-'+latest.publicOrder]:[];
+      this.recordDecisionEvidence({action,round:this.round,stage,actorSeat,targetSeat},
+        {summary:prior?.data?.text||label+(targetSeat!=null?' · '+targetSeat+' 号':''),refs,publicOrder:this.publicOrder});
+    }
+    async negotiateWolfChoices(actors,propose,{timeout=1200}={}){
+      const cfg=this.wolfNegotiation;
+      if(!cfg.enabled)return 'disabled';
+      const session=this.startWolfNegotiation();
+      if(session.finished)return session.finished;
+      const live=cfg.sessions[this.round],round=this.round;
+      let timer;
+      try{
+        const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('协商超时')),Math.min(5000,timeout))});
+        for(let i=0;i<cfg.maxRounds;i++)for(const actor of actors){
+          if(live.used>=cfg.budget||live.attempts>=cfg.budget)break;
+          live.attempts=(live.attempts||0)+1;
+          const result=await Promise.race([deadline,propose(actor.id,i,this.context(actor.id))]);
+          if(this.round!==round||!result)throw Error('协商回退');
+          this.recordWolfMessage(round,actor.id,result.content,result.recipients);
+        }
+        live.finished='injected';
+      }catch{
+        live.messages=[];live.finished='failed_classic';
+      }finally{clearTimeout(timer)}
+      return live.finished;
+    }
+    recordDecisionEvidence(action = {}, evidence = {}) {
+      const refs = [...new Set(Array.isArray(evidence.refs) ? evidence.refs : [])];
+      const visible = new Map([...this.logs,...this.speechHistory].filter((e)=>!e.private && (!e.visibility || e.visibility==='public') && Number.isInteger(e.publicOrder) && e.publicOrder<=this.publicOrder).map(e=>[typeof e.id==='string'?e.id:'public-'+e.publicOrder,e]));
+      if(evidence.publicOrder>this.publicOrder)throw Error('不能使用未来公开事件');
+      for (const ref of refs) {
+        const event = visible.get(ref);
+        if (!event || (Number.isInteger(evidence.publicOrder) && (event.publicOrder || 0) > evidence.publicOrder))
+          throw Error(`决策证据必须来自当时公开事件: ${ref}`);
+      }
+      if(!Number.isInteger(action.actorSeat)||!this.players[action.actorSeat-1])throw Error('缺少行动者');
+      const row = {
+        ...action,
+        decisionEvidence: {
+          refs,
+          summary: String(evidence.summary || '').trim().slice(0, 240),
+          capturedPublicOrder: Number.isInteger(evidence.publicOrder) ? evidence.publicOrder : this.publicOrder,
+        },
+      };
+      this.decisionHistory.push(JSON.parse(JSON.stringify(row)));
+      return JSON.parse(JSON.stringify(row));
     }
     observeNight(id, victim = null) {
       if (this.players[id]?.role !== '女巫' || !this.players[id].alive) return;
@@ -498,6 +614,17 @@
         (!this.pk?.includes(id) || this.alive().every((p) => this.pk.includes(p.id)))
       );
     }
+    candidateOrder(id, task, random = this.random) {
+      const legal = this.legalTargets(id, task);
+      const order = [...legal];
+      for (let i = order.length - 1; i > 0; i -= 1) {
+        const value = Number(random());
+        const j = Math.max(0, Math.min(i, Math.floor((Number.isFinite(value) ? value : 0) * (i + 1))));
+        [order[i], order[j]] = [order[j], order[i]];
+      }
+      return order;
+    }
+
     legalTargets(id, task) {
       const p = this.players[id];
       if (this.winner || !p || (!p.alive && !(task === 'hunter' && this.pendingHunter === id)))
@@ -544,6 +671,7 @@
         const eligible = this.canVote(id);
         const target = this.normalizedVote(id, votes[id]);
         this.votes[id] = target;
+        if(eligible)this.recordAction(id,'vote',target===null?null:target+1,this.voteRound?'pk':'initial');
         if (target !== null) counts[target] = (counts[target] || 0) + 1;
         return { seat: id + 1, eligible, target: target === null ? null : target + 1 };
       });
@@ -678,6 +806,11 @@
                 round,
                 target: target === null ? null : target + 1,
               })),
+              wolfNegotiation: this.wolfNegotiation.enabled && player.alive
+                ? { mode:'experimental', round:this.round, messages: (this.wolfNegotiation.sessions[this.round]?.messages || [])
+                    .filter(m => m.round === this.round && m.recipients.includes(id))
+                    .map(({sender,content,round})=>({senderSeat:sender+1,content,round})) }
+                : { mode: 'classic', messages: [] },
             }
           : {}),
         checks: Object.fromEntries(
@@ -702,6 +835,12 @@
           ...record,
           ballots: record.ballots.map((ballot) => ({ ...ballot })),
           pkCandidates: [...record.pkCandidates],
+        })),
+        decisionHistory: this.decisionHistory.filter(r=>r.actorSeat===id+1 && r.decisionEvidence.capturedPublicOrder<=this.publicOrder).map((record) => ({
+          action: record.action, round:record.round, stage:record.stage,
+          actorSeat: record.actorSeat,
+          targetSeat: record.targetSeat,
+          decisionEvidence: JSON.parse(JSON.stringify(record.decisionEvidence)),
         })),
         pk: this.pk?.map((item) => item + 1),
         speeches: speeches.map((item, index) => ({

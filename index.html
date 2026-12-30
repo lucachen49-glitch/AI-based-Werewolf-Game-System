@@ -42,6 +42,7 @@
           <button class="nav-item active" data-view="table"><span>◈</span>游戏大厅</button>
           <button class="nav-item" data-view="agents"><span>⌁</span>AI 嘉宾管理</button>
           <button class="nav-item" data-view="library"><span>▷</span>录像库</button>
+          <button class="nav-item" data-view="production"><span>⌘</span>制作管理</button>
           <button class="nav-item" data-view="rules"><span>▤</span>规则手册</button>
           <a
             class="nav-item"
@@ -179,7 +180,28 @@
               </select></label
             ><span id="perspectiveLabel"></span
             ><button class="round-btn" id="narratorBtn" aria-pressed="false">♫ 旁白：关</button
+            ><label><input type="checkbox" id="emotionEnabled" checked /> 语态提示</label><button class="round-btn" id="quizBtn">猜狼竞猜</button
             ><button class="round-btn" id="audioSettings">♫ 声音设置</button>
+            <dialog class="studio-dialog" id="quizDialog" aria-labelledby="quizHeading">
+              <h2 id="quizHeading">观众竞猜</h2>
+              <p id="quizStatus" role="status">可在唱票前修改，刷新后自动恢复</p>
+              <label>标记座位<select id="quizSeat" aria-label="竞猜座位">
+                <option value="">选择座位</option>
+                <option value="1">1 号</option><option value="2">2 号</option><option value="3">3 号</option>
+                <option value="4">4 号</option><option value="5">5 号</option><option value="6">6 号</option>
+                <option value="7">7 号</option><option value="8">8 号</option><option value="9">9 号</option>
+                <option value="10">10 号</option><option value="11">11 号</option><option value="12">12 号</option>
+              </select></label>
+              <label>身份<select id="quizRole" aria-label="竞猜身份"><option value="狼人">狼人</option><option value="好人">好人</option></select></label>
+              <label>四狼预测<input id="quizWolfSeats" inputmode="numeric" placeholder="例如 2,5,8,11" aria-label="四狼座位" /></label>
+              <p>已选：<span id="quizPredictions">尚未选择</span></p>
+              <div class="dialog-actions">
+                <button type="button" class="secondary-btn" id="quizSaveBtn">保存竞猜</button>
+                <button type="button" class="secondary-btn" id="quizSkipBtn">跳过本轮</button>
+                <button type="button" class="primary-btn" id="quizLockBtn">唱票前锁定</button>
+                <form method="dialog"><button type="submit" class="secondary-btn">关闭</button></form>
+              </div>
+            </dialog>
             <dialog class="studio-dialog" id="soundDialog" aria-label="声音设置">
               <h2>声音设置</h2>
               <button class="round-btn" id="effectsBtn" aria-pressed="true">♪ 音效：开</button
@@ -481,6 +503,38 @@
             ><button class="secondary-btn" id="libraryNext">下一页</button>
           </div>
         </div>
+
+        <div class="content hidden" id="productionView">
+          <div class="page-heading compact-heading">
+            <div>
+              <div class="kicker">PRODUCTION CONTROL</div>
+              <h1>制作<em>管理</em></h1>
+              <p>按局恢复导入、配音、字幕、选题、成片和人工复核。机器通过、人工复核与可发布状态分开显示。</p>
+            </div>
+            <div class="heading-actions">
+              <button class="secondary-btn" id="refreshProduction">刷新</button>
+              <button class="secondary-btn" id="previewStorage">预览存储清理</button>
+              <button class="primary-btn" id="productionNewProject">登记制作项目</button>
+            </div>
+          </div>
+          <section class="panel" style="padding:20px;display:grid;gap:14px">
+            <label>本地录像 <select id="studioSource" style="max-width:100%"></select></label>
+            <label>制作选题 <select id="studioTopic" style="max-width:100%"></select></label>
+            <div class="heading-actions">
+              <label>小红书预览 <select id="studioMode"><option value="short_clip">短片</option><option value="highlights">高光</option><option value="full_game">全局</option></select></label>
+              <button id="studioResume" class="primary-btn">生成或恢复预览</button>
+              <button id="seasonBtn" class="secondary-btn">赛季统计（含终局身份）</button>
+            </div>
+            <small>使用本机事件重绘，未配音处保留字幕。不会上传、收费或自动发布。</small>
+            <details><summary>录入内容复盘</summary>
+              <textarea id="studioMetrics" aria-label="复盘 JSON" rows="8" style="width:100%;color:inherit;background:transparent">{"target_platform":"xhs","perspective":"public","title":"","cover":"","topicId":"","durationSec":null,"window":"","sampleSize":null,"trafficSource":"","metricNames":{"views":"播放量"},"metrics":{"views":null,"saves":null},"denominator":{},"changed":[]}</textarea>
+              <button id="studioReview" class="secondary-btn">记录本地复盘</button>
+            </details>
+            <pre id="studioDetails" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:45vh;overflow:auto"></pre>
+          </section>
+          <p id="productionMessage" role="status"></p>
+          <section id="productionProjectList" class="production-grid"></section>
+        </div>
         <div class="content hidden" id="agentsView">
           <div class="page-heading compact-heading">
             <div>
@@ -577,6 +631,22 @@
       <h2 id="startHeading">本局 AI 配置</h2>
       <p id="startRoster"></p>
       <p id="captureNote"></p>
+      <div class="form-row" id="contentSpecFields">
+        <label
+          >目标平台<select id="targetPlatformInput">
+            <option value="douyin">抖音</option>
+            <option value="xhs" selected>小红书</option>
+            <option value="bili">哔哩哔哩</option>
+          </select></label
+        >
+        <label
+          >内容模式<select id="contentModeInput">
+            <option value="full_game">完整对局</option>
+            <option value="highlights" selected>综艺精华</option>
+            <option value="short_clip">高能短片</option>
+          </select></label
+        >
+      </div>
       <form method="dialog">
         <button class="secondary-btn">取消</button
         ><button type="button" class="secondary-btn" id="checkAgents">前往配置</button
@@ -751,7 +821,12 @@
           <p class="voice-match-note" id="voiceMatchNote"></p>
           <div class="form-row">
             <label>语音方式<select id="voiceProviderInput"></select></label
-            ><label id="neuralVoiceFields">自然音色<select id="playerVoiceInput"></select></label>
+            ><label id="neuralVoiceFields"
+              >自然音色<select id="playerVoiceInput"></select>
+              <span class="voice-model-inline"
+                >本地模型<select id="voiceLocalModelInput"></select
+              ></span>
+            </label>
           </div>
           <div id="apiVoiceFields" class="hidden">
             <div class="form-row">
@@ -841,6 +916,15 @@
     <script src="speech-facts.js"></script>
     <script src="agent-request.js"></script>
     <script src="engine.js"></script>
+    <script src="perspective-replay.cjs"></script>
+    <script src="duel-history.cjs"></script>
+    <script src="audience-quiz.cjs"></script>
+    <script src="emotion.cjs"></script>
+    <script src="cover-packaging.cjs"></script>
+    <script src="production-management.cjs"></script>
+    <script src="storage-manager.cjs"></script>
+    <script src="season-mvp.cjs"></script>
+    <script src="content-review.cjs"></script>
     <script src="voices.js"></script>
     <script src="observer.js"></script>
     <script src="soundfx.js?v=zodiac-v1"></script>
@@ -861,6 +945,7 @@
     <script src="app-recording.js"></script>
     <script src="studio.js"></script>
     <script src="library.js"></script>
+    <script src="production-studio.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

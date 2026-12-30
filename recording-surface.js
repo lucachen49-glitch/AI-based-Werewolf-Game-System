@@ -27,11 +27,17 @@
       Math.abs(sourceWidth - (sourceHeight * rect.width) / rect.height) <= 3
     );
   }
+  function validCapture(w, h, rect, viewport) {
+    return matchesFrame(w, h, rect) && Math.abs(w - h * 9/16) <= 3 &&
+      rect.x >= -1 && rect.y >= -1 && rect.x + rect.width <= viewport.width + 1 &&
+      rect.y + rect.height <= viewport.height + 1;
+  }
   async function create(
     stream,
     frame,
     { cropped = false, mode = cropped ? 'region' : 'element' } = {},
   ) {
+    if (!cropped && mode === 'region') throw Error('录屏未完成元素裁剪，已停止以免录入控件。');
     const video = document.createElement('video');
     video.muted = true;
     video.playsInline = true;
@@ -79,7 +85,7 @@
             () =>
               finish(
                 Error(
-                  '录屏画框未被完整采集。请将浏览器窗口完整放在屏幕内，或最大化窗口后重新开始。',
+                  '录屏画框未被完整采集（'+previous+'）。请将浏览器窗口完整放在屏幕内，或最大化窗口后重新开始。',
                 ),
               ),
             10000,
@@ -98,8 +104,8 @@
               : 0;
             previous = dimensions;
             if (stable >= 3) return finish();
-            if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(check);
-            else requestAnimationFrame(check);
+            if(typeof requestAnimationFrame==='function')requestAnimationFrame(check);
+            else video.requestVideoFrameCallback(check);
           };
           check();
         });
@@ -109,8 +115,25 @@
       video.srcObject = null;
       throw error;
     }
+    let changed=true;
+    const observer=typeof ResizeObserver==='function'?new ResizeObserver(()=>{changed=true}):null;
+    observer?.observe(frame);
+    function validate() {
+      if (!validCapture(video.videoWidth,video.videoHeight,frame.getBoundingClientRect(),
+          {width:innerWidth,height:innerHeight})) throw Error('画框越界或比例已变化，录制中止。请恢复浏览器窗口后重录。'+video.videoWidth+'×'+video.videoHeight+' / '+innerWidth+'×'+innerHeight+' '+JSON.stringify(frame.getBoundingClientRect()));
+    }
     function draw() {
       if (stopped) return;
+      try {
+        if(cropped && (changed||lastRegion?.width!==video.videoWidth||lastRegion?.height!==video.videoHeight)){
+          validate();changed=false;
+        }
+      } catch (error) {
+        if (!lastRegion) {video.pause();video.srcObject=null;throw error;}
+        stopped=true;
+        stream.getVideoTracks()[0].dispatchEvent(new CustomEvent('captureinvalid',{detail:error.message}));
+        return;
+      }
       lastRegion = cropped
         ? { x: 0, y: 0, width: video.videoWidth, height: video.videoHeight }
         : region(
@@ -134,6 +157,7 @@
     for (const track of stream.getAudioTracks()) output.addTrack(track);
     return {
       stream: output,
+      validate,
       metadata: {
         version,
         width,
@@ -141,10 +165,12 @@
         sourceWidth: video.videoWidth,
         sourceHeight: video.videoHeight,
         mode,
+        cropped,
         region: lastRegion,
       },
       stop() {
         stopped = true;
+        observer?.disconnect();
         if (video.cancelVideoFrameCallback) video.cancelVideoFrameCallback(callback);
         else cancelAnimationFrame(callback);
         video.pause();
@@ -153,5 +179,5 @@
       },
     };
   }
-  return { width, height, version, region, matchesFrame, create };
+  return { width, height, version, region, matchesFrame, validCapture, create };
 });

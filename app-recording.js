@@ -7,6 +7,36 @@ function speechAvailable() {
   );
 }
 
+function recordingVoiceMeta(seat, config, text) {
+  const cast = globalThis.NightfallZodiac?.cast;
+  const characterId = Number.isInteger(seat) && cast?.[seat]?.id ? cast[seat].id : '';
+  const requested = config.voiceModel || (config.voiceProvider === 'neural' ? 'qwen3_tts' : '');
+  const denseNumbers =
+    (String(text).match(/\d+号|[一二三四五六七八九十]+号|\d+/g) || []).length >= 3;
+  const selected = requested === 'qwen3_tts' && denseNumbers ? 'moss_tts_nano' : requested;
+  return {
+    characterId,
+    spokenText: text,
+    modelRequested: requested,
+    modelSelected: selected,
+    fallbackReason: selected === requested ? '' : '数字密集句自动切换候选模型',
+    emotion: globalThis.NightfallEmotion?.deriveEmotion?.({ text, pressure: 'normal', enabled:typeof $!=='function'||$('emotionEnabled')?.checked!==false }) || 'neutral',
+  };
+}
+
+function flushRecordedCaption(current, failed) {
+  if (failed || !current.transcriptId || typeof recordingTranscriptCaption !== 'function') return;
+  if (current.kind === 'dialogue') updateSpeechCaption(current, 1);
+}
+function startRecordedCommentary(current, text) {
+  if (
+    current.kind === 'commentary' &&
+    current.transcriptId &&
+    typeof recordingTranscriptCaption === 'function'
+  )
+    recordingTranscriptCaption(current.transcriptId, { start: 0, end: text.length, text });
+}
+
 function renderVoiceControls() {
   renderEffectsControls();
   effects?.sync();
@@ -165,6 +195,7 @@ function speakText(text, { kind = 'dialogue', seat = null, profile = null } = {}
       if (narration !== current) return;
       clearTimeout(current.timer);
       clearTimeout(current.captionTimer);
+      flushRecordedCaption(current, failed);
       if (current.transcriptId && typeof recordingTranscriptEnd === 'function')
         recordingTranscriptEnd(current.transcriptId, failed ? 'failed' : 'played');
       narration = null;
@@ -191,9 +222,11 @@ function speakText(text, { kind = 'dialogue', seat = null, profile = null } = {}
           voiceProvider: config.voiceProvider,
           voice: config.voice,
           voiceModel: config.voiceModel,
+          ...recordingVoiceMeta(seat, config, text),
           speechStatus: 'played',
         });
         current.transcriptStarted = true;
+        startRecordedCommentary(current, text);
       }
       current.playing = true;
       startCaptionClock(current);
@@ -296,6 +329,7 @@ function speakNatural(text, { kind, seat, profile }) {
     narration = current;
     const finish = (message = '', { deferResolve = false } = {}) => {
       if (narration !== current) return;
+      flushRecordedCaption(current, message);
       if (current.transcriptId && typeof recordingTranscriptEnd === 'function')
         recordingTranscriptEnd(current.transcriptId, message ? 'failed' : 'played');
       narration = null;
@@ -358,6 +392,7 @@ function speakNatural(text, { kind, seat, profile }) {
         if (typeof globalThis.Audio !== 'function')
           throw Error('此浏览器无法播放音频，请使用支持音频的浏览器');
         const style = Voices.emotion(text, profile.voiceStyle);
+        const modelSelection = recordingVoiceMeta(seat, profile, text);
         const response = await fetch('/api/speech', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -370,6 +405,9 @@ function speakNatural(text, { kind, seat, profile }) {
             voice: profile.voiceProvider === 'api' ? profile.voiceApiVoice : profile.voice,
             style,
             speed: profile.voiceSpeed,
+            ...(profile.voiceProvider === 'neural'
+              ? { model: modelSelection.modelSelected || 'qwen3_tts' }
+              : {}),
             ...(profile.voiceProvider === 'api'
               ? {
                   endpoint: profile.voiceEndpoint,
@@ -419,10 +457,12 @@ function speakNatural(text, { kind, seat, profile }) {
               voiceProvider: profile.voiceProvider,
               voice: profile.voiceProvider === 'api' ? profile.voiceApiVoice : profile.voice,
               voiceModel: profile.voiceModel,
+              ...recordingVoiceMeta(seat, profile, text),
               speechStatus: 'played',
               attempts: 1,
             });
             current.transcriptStarted = true;
+            startRecordedCommentary(current, text);
           }
           current.playing = true;
           startCaptionClock(current);

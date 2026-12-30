@@ -64,6 +64,15 @@
     },
   };
   const providers = { neural: '自然中文音色', api: '情感语音接口', system: '系统基础朗读' };
+  const voiceModels = {
+    qwen3_tts: { name: 'Qwen3-TTS 1.7B Q8', status: '默认', fallback: null },
+    moss_tts_nano: {
+      name: 'MOSS-TTS-Nano 100M ONNX',
+      status: '数字句候选/回退',
+      fallback: 'qwen3_tts',
+    },
+    edge_neural: { name: '兼容自然音色后端', status: '兼容', fallback: 'qwen3_tts' },
+  };
   function defaults(seat = 0) {
     return {
       voiceProvider: 'neural',
@@ -71,7 +80,7 @@
       voiceStyle: 'auto',
       voiceSpeed: 1,
       voiceEndpoint: '',
-      voiceModel: '',
+      voiceModel: 'qwen3_tts',
       voiceApiVoice: 'coral',
       voiceKey: '',
       rememberVoiceKey: true,
@@ -79,17 +88,26 @@
   }
   function settings(profile = {}, seat = 0) {
     const d = defaults(seat);
+    const voiceProvider = Object.hasOwn(providers, profile.voiceProvider)
+      ? profile.voiceProvider
+      : d.voiceProvider;
     return {
       ...d,
       ...profile,
-      voiceProvider: Object.hasOwn(providers, profile.voiceProvider)
-        ? profile.voiceProvider
-        : d.voiceProvider,
+      voiceProvider,
       voice: voices.some((v) => v.id === profile.voice) ? profile.voice : d.voice,
       voiceStyle: Object.hasOwn(styles, profile.voiceStyle) ? profile.voiceStyle : 'auto',
       voiceSpeed: [0.85, 1, 1.15].includes(Number(profile.voiceSpeed))
         ? Number(profile.voiceSpeed)
         : 1,
+      voiceModel:
+        voiceProvider === 'api'
+          ? typeof profile.voiceModel === 'string'
+            ? profile.voiceModel.trim()
+            : ''
+          : Object.hasOwn(voiceModels, profile.voiceModel)
+            ? profile.voiceModel
+            : d.voiceModel,
     };
   }
   function emotion(text, hint) {
@@ -124,5 +142,16 @@
         ? '情感音色 · ' + (p.voiceApiVoice || '未填写')
         : providers.system;
   }
-  return { voices, styles, providers, defaults, settings, emotion, prosody, spokenText, label };
+  return {
+    voices,
+    styles,
+    providers,
+    voiceModels,
+    defaults,
+    settings,
+    emotion,
+    prosody,
+    spokenText,
+    label,
+  };
 });

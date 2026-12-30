@@ -1,5 +1,7 @@
 'use strict';
 let spectatorPrefs = { perspective: 'god', railOpen: true, narratorEnabled: false };
+let audienceQuizState = null;
+const audienceQuizStorageKey = 'nightfall-audience-quiz-v2';
 try {
   const p = JSON.parse(
     localStorage.getItem(
@@ -617,6 +619,63 @@ function saveSpectatorPrefs() {
     );
   } catch {}
 }
+function restoreAudienceQuiz() {
+  if (!globalThis.NightfallAudienceQuiz) return null;
+  try {
+    const raw = localStorage.getItem(audienceQuizStorageKey+"-"+gameId);
+    return raw ? NightfallAudienceQuiz.restoreQuiz(JSON.parse(raw)) : NightfallAudienceQuiz.createQuiz({ gameId, perspective: 'public' });
+  } catch {
+    return NightfallAudienceQuiz.createQuiz({ gameId, perspective: 'public' });
+  }
+}
+function saveAudienceQuiz() {
+  if (!audienceQuizState || !globalThis.NightfallAudienceQuiz) return;
+  try { localStorage.setItem(audienceQuizStorageKey+"-"+audienceQuizState.gameId, JSON.stringify(audienceQuizState)); } catch {}
+}
+function setAudienceQuiz(next) {
+  audienceQuizState = NightfallAudienceQuiz.restoreQuiz({ ...next, gameId });
+  saveAudienceQuiz();
+  renderAudienceQuiz();
+}
+function renderAudienceQuiz() {
+  const dialog = $('quizDialog');
+  if (!dialog || !audienceQuizState) return;
+  if(audienceQuizState.gameId!==gameId)audienceQuizState=restoreAudienceQuiz()
+  if(game.round && ['discussion','voting'].includes(game.phase)){
+    const stage=game.pk?.length?'pk':'initial'
+    const active=game.round+':'+stage
+    if(active!==audienceQuizState.active){
+     try{audienceQuizState=NightfallAudienceQuiz.beginRound(audienceQuizState,game.round,stage);saveAudienceQuiz()}catch{}
+    }
+  }
+  const locked = NightfallAudienceQuiz.isLocked(audienceQuizState)||game.phase==='ended';
+  $('quizStatus').textContent = audienceQuizState.godViewSeen
+    ? '已查看上帝视角，本局不计盲猜成绩'
+    : audienceQuizState.skipped
+      ? '本轮已跳过竞猜'
+      : locked
+        ? '已在唱票前锁定'
+        : '可在唱票前修改，刷新后自动恢复';
+  if(game.phase==='ended'&&!audienceQuizState.godViewSeen){
+    const result=NightfallAudienceQuiz.scoreQuiz(audienceQuizState,Object.fromEntries(game.players.map(p=>[p.id+1,p.role])))
+    $('quizStatus').textContent=result.eligible?'末次有效竞猜 · '+result.score+' 分 · '+result.title+' · 已锁定 '+Object.keys(audienceQuizState.roundSelections).length+' 次':'已跳过竞猜'
+  }
+  $('quizLockBtn').disabled = locked || game.phase !== 'voting';
+  $('quizSaveBtn').disabled = locked;
+  $('quizSkipBtn').disabled = locked;
+  $('quizWolfSeats').value = audienceQuizState.wolfTeamPrediction.join(',');
+  $('quizPredictions').textContent = Object.entries(audienceQuizState.predictions || {}).map(([seat, row]) => seat + '号：' + row.role).join(' · ') || '尚未选择';
+}
+function openAudienceQuiz() {
+  if (!globalThis.NightfallAudienceQuiz) return;
+  audienceQuizState ||= restoreAudienceQuiz();
+  $('quizDialog')?.showModal();
+  renderAudienceQuiz();
+}
+function lockAudienceQuiz() {
+  if (!audienceQuizState) return;
+  try { setAudienceQuiz(NightfallAudienceQuiz.lockRound(audienceQuizState, game.round || 1, { beforeVote: game.phase === 'voting',stage:game.pk?.length?'pk':'initial' })); } catch (error) { $('quizStatus').textContent = error.message; }
+}
 function publicSettlement() {
   return spectatorPrefs.perspective === 'public' && ['settlement', 'hunter'].includes(game.phase);
 }
@@ -670,8 +729,11 @@ function updateSpeechCaption(current, progress = null, charIndex = null) {
   )
     return;
   if (charIndex != null) current.captionBoundary = true;
-  else if (current.captionBoundary) return;
-  applyCaption(line, NightfallObserver.captionFrame(line.segments, progress ?? 0, charIndex));
+  else if (current.captionBoundary && progress !== 1) return;
+  const frame = NightfallObserver.captionFrame(line.segments, progress ?? 0, charIndex);
+  applyCaption(line, frame);
+  if (current.transcriptId && typeof recordingTranscriptCaption === 'function')
+    recordingTranscriptCaption(current.transcriptId, frame);
 }
 function startCaptionClock(current) {
   if (!['dialogue', 'replay'].includes(current.kind)) return;
@@ -913,6 +975,10 @@ async function showPlayerSpeech(line, { kind = 'dialogue', token = epoch } = {})
             kind,
             seat: line.id,
             name: name(line.id),
+            characterId: globalThis.NightfallZodiac?.cast?.[line.id]?.id,
+            eventKind: 'dialogue',
+            audioMode: 'voice',
+            spokenText: line.text,
             text: line.text,
             stage: line.lastWords ? 'lastWords' : line.pk ? 'pk' : 'initial',
             speechStatus: 'fallback-reading',
@@ -938,12 +1004,17 @@ async function showPlayerSpeech(line, { kind = 'dialogue', token = epoch } = {})
           if (globalThis.NightfallZodiac && speechBubble.segments[frame.index])
             frame.text = speechBubble.segments[frame.index].text;
           applyCaption(speechBubble, frame);
+          if (fallbackTranscriptId && typeof recordingTranscriptCaption === 'function')
+            recordingTranscriptCaption(fallbackTranscriptId, frame);
         }
       },
       { catchUp: false },
     );
     if (fallbackTranscriptId && typeof recordingTranscriptEnd === 'function')
-      recordingTranscriptEnd(fallbackTranscriptId, 'fallback-reading');
+      recordingTranscriptEnd(
+        fallbackTranscriptId,
+        version === bubbleVersion && token === epoch ? 'fallback-reading' : 'interrupted',
+      );
   }
   if (version === bubbleVersion && token === epoch) {
     speechBubble = null;
@@ -971,10 +1042,19 @@ async function flushCommentary(token) {
     const metadata = globalThis.NightfallZodiac
       ? {
           eventKind: event.kind,
+          audioMode: ['voting', 'vote-reveal', 'vote-summary', 'pk'].includes(event.kind)
+            ? 'caption_only'
+            : 'voice',
+          spokenText: text,
           round: event.round,
           ...(event.kind === 'vote-reveal'
             ? {
                 stage: event.voteRound ? 'pk' : 'initial',
+                eligibleVoters: game
+                  .alive()
+                  .filter((p) => game.canVote(p.id))
+                  .map((p) => p.id),
+                pkCandidates: game.pk ? [...game.pk] : [],
                 voter: event.voter,
                 target: event.target ?? null,
               }
@@ -994,6 +1074,16 @@ async function flushCommentary(token) {
             ...metadata,
           })
         : null;
+    const pages =
+      globalThis.NightfallZodiac && typeof portraitMode !== 'undefined' && portraitMode
+        ? NightfallObserver.commentaryPages(text)
+        : [text];
+    if (silentCommentaryId && typeof recordingTranscriptCaption === 'function')
+      recordingTranscriptCaption(silentCommentaryId, {
+        start: 0,
+        end: pages[0].length,
+        text: pages[0],
+      });
     const ok = narratorRequested
       ? await speakText(text, {
           kind: 'commentary',
@@ -1016,10 +1106,6 @@ async function flushCommentary(token) {
         recordingTranscriptEnd(silentCommentaryId, 'interrupted');
       return;
     }
-    const pages =
-      globalThis.NightfallZodiac && typeof portraitMode !== 'undefined' && portraitMode
-        ? NightfallObserver.commentaryPages(text)
-        : [text];
     const duration = ok
       ? 120
       : narratorRequested
@@ -1035,12 +1121,20 @@ async function flushCommentary(token) {
       !ok && narratorRequested && typeof recordingTranscriptBegin === 'function'
         ? recordingTranscriptBegin({ kind: 'commentary', text, speechStatus: 'fallback-reading' })
         : silentCommentaryId;
+    let pageStart = 0;
     for (const page of pages) {
       if (version !== commentaryVersion || token !== epoch) break;
       if (pages.length > 1) {
         event.captionPage = page;
         renderPortraitCaption();
       }
+      if (fallbackCommentaryId && typeof recordingTranscriptCaption === 'function')
+        recordingTranscriptCaption(fallbackCommentaryId, {
+          start: pageStart,
+          end: pageStart + page.length,
+          text: page,
+        });
+      pageStart += page.length;
       await presentationWait(
         pages.length > 1 ? Math.max(1600, Array.from(page).length * 125) : duration,
         token,
@@ -1067,6 +1161,10 @@ function setPerspective(value) {
     return;
   }
   spectatorPrefs.perspective = value === 'public' ? 'public' : 'god';
+  if (spectatorPrefs.perspective === 'god' && audienceQuizState && globalThis.NightfallAudienceQuiz) {
+    audienceQuizState = NightfallAudienceQuiz.markGodView(audienceQuizState);
+    saveAudienceQuiz();
+  }
   commentaryVersion++;
   wakePresentation();
   if (narration?.kind === 'commentary') stopNarration();
@@ -1089,6 +1187,7 @@ function renderSpectator() {
       lobby && lastGameLogs ? '下载上一局完整诊断（含隐藏身份）' : '下载完整诊断（含隐藏身份）';
   }
   $('perspectiveInput').value = spectatorPrefs.perspective;
+  renderAudienceQuiz();
   $('narratorBtn').textContent = '♫ 旁白：' + (spectatorPrefs.narratorEnabled ? '开' : '关');
   $('narratorBtn').setAttribute('aria-pressed', String(spectatorPrefs.narratorEnabled));
   $('commentaryText').textContent = currentCommentary
@@ -1187,6 +1286,22 @@ function jumpToLatest(tab = 'speeches') {
   syncRecordScroll();
 }
 function spectatorExport(perspective = spectatorPrefs.perspective) {
+  const replay =
+    globalThis.NightfallReplay?.createReplay?.(
+      {
+        gameId,
+        phase: game.phase,
+        winner: game.winner,
+        players: game.players.map((player) => ({
+          seat: player.id + 1,
+          name: name(player.id),
+          role: player.role,
+          alive: player.alive,
+        })),
+        events: [...game.logs, ...observerEvents],
+      },
+      { perspective },
+    ) || null;
   return {
     gameId,
     perspective,
@@ -1197,7 +1312,9 @@ function spectatorExport(perspective = spectatorPrefs.perspective) {
     ...(globalThis.NightfallZodiac && game.phase === 'ended'
       ? { reason: game.winReason, agentUsage: usageSummary(), voteHistory: game.voteHistory }
       : {}),
-    log: game.logs.filter((l) => !l.private || perspective === 'god').map((l) => l.text),
+    log: replay
+      ? replay.events.filter((event) => game.logs.includes(event) || event.text).map((event) => event.text || event.publicText || '')
+      : game.logs.filter((l) => !l.private || perspective === 'god').map((l) => l.text),
     speeches: transcript.map((t) => ({ ...t })),
     commentary: observerEvents
       .filter((e) => perspective === 'god' || !e.private)
@@ -1212,6 +1329,11 @@ function spectatorExport(perspective = spectatorPrefs.perspective) {
     ...(perspective === 'god' || game.phase === 'ended'
       ? { roles: game.players.map((p) => ({ seat: p.id + 1, name: name(p.id), role: p.role })) }
       : {}),
+    replayContract: {
+      independent: true,
+      aiRequests: replay?.aiRequests ?? 0,
+      revealAt: replay?.revealAt ?? null,
+    },
   };
 }
 function resetSpectator() {
@@ -1233,10 +1355,35 @@ function resetSpectator() {
   observerEvents = [];
   commentaryQueue = [];
   currentCommentary = null;
+  audienceQuizState = globalThis.NightfallAudienceQuiz
+    ? NightfallAudienceQuiz.createQuiz({ gameId, perspective: spectatorPrefs.perspective })
+    : null;
+  saveAudienceQuiz();
   recordSeat = 'all';
   for (const s of Object.values(recordScroll)) Object.assign(s, { top: 0, bottom: true, seen: 0 });
 }
 function initSpectator() {
+  $('emotionEnabled')?.addEventListener('change', () => renderPlayers());
+  audienceQuizState = restoreAudienceQuiz();
+  if ($('quizBtn')) $('quizBtn').addEventListener('click', openAudienceQuiz);
+  if ($('quizSaveBtn'))
+    $('quizSaveBtn').addEventListener('click', () => {
+      try {
+        let next = audienceQuizState;
+        const seat = Number($('quizSeat').value);
+        const role = $('quizRole').value;
+        if (seat && role) next = NightfallAudienceQuiz.chooseIdentity(next, seat, role);
+        const seats = $('quizWolfSeats').value.split(/[、,\s]+/).map(Number).filter(Boolean);
+        if (seats.length) next = NightfallAudienceQuiz.chooseWolfTeam(next, seats);
+        setAudienceQuiz(next);
+        $('quizStatus').textContent = '竞猜已保存';
+      } catch (error) { $('quizStatus').textContent = error.message; }
+    });
+  if ($('quizSkipBtn'))
+    $('quizSkipBtn').addEventListener('click', () => {
+      try { setAudienceQuiz(NightfallAudienceQuiz.skip(audienceQuizState)); } catch (error) { $('quizStatus').textContent = error.message; }
+    });
+  if ($('quizLockBtn')) $('quizLockBtn').addEventListener('click', lockAudienceQuiz);
   $('perspectiveInput').addEventListener('change', () =>
     setPerspective($('perspectiveInput').value),
   );

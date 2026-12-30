@@ -39,7 +39,14 @@
     for (const char of chars) {
       chunk += char;
       offset += char.length;
-      if (/[，。！？；：、,.!?;:\n]/u.test(char) || Array.from(chunk).length >= 16) {
+      // A list prefix such as “3、6号” must remain visible with its clause.
+      // Tiny punctuation-delimited pages can disappear between recorder frames.
+      const shortPrefix = /^[\d０-９零〇一二两三四五六七八九十百、，,和及与\s号]+$/u.test(chunk);
+      if (
+        (/[，。！？；：,.!?;:\n]/u.test(char) && !shortPrefix && Array.from(chunk).length >= 5) ||
+        (Array.from(chunk).length >= 20 &&
+          !(/[\d０-９]$/u.test(char) && /^[\d０-９号]/u.test(String(text).slice(offset))))
+      ) {
         parts.push({ text: chunk, start, end: offset });
         chunk = '';
         start = offset;
@@ -62,7 +69,9 @@
       index = parts.findIndex((p) => charIndex <= p.end);
       if (index < 0) index = parts.length - 1;
       const p = parts[index];
-      return { index, text: p.text.slice(0, Math.max(1, charIndex - p.start)) };
+      let end = Math.max(1, charIndex - p.start);
+      if (/[\uD800-\uDBFF]/u.test(p.text[end - 1] || '')) end++;
+      return { index, start: p.start, end: p.end, text: p.text.slice(0, end) };
     }
     let at =
       Math.max(0, Math.min(1, Number(progress) || 0)) * parts.reduce((n, p) => n + p.weight, 0);
@@ -77,6 +86,8 @@
     const chars = Array.from(parts[index].text);
     return {
       index,
+      start: parts[index].start,
+      end: parts[index].end,
       text: chars.slice(0, Math.max(1, Math.ceil(chars.length * fraction))).join(''),
     };
   }
@@ -265,13 +276,13 @@
       kind,
       round: log.round,
       phase: log.phase,
-      ...(log.private ? { private: true } : {}),
+      ...(log.private || kind==='hunter' ? { private: true } : {}),
       ...(log.kind === 'hunter-result' &&
       Number.isInteger(log.shooter) &&
       Number.isInteger(log.target)
         ? { shooter: log.shooter, actors: [log.shooter], target: log.target }
         : {}),
-      publicText: log.private ? '' : text + detail,
+      publicText: log.private || kind==='hunter' ? '' : text + detail,
       godText: text + detail + (night && !night.narrated ? ' ' + nightSummary(night) : ''),
       ...(night ? { result: night } : {}),
     };

@@ -53,6 +53,15 @@ function inputTokenNote(attempt) {
   return Number.isFinite(n) ? ' 预计输入约 ' + n + ' tokens。' : '';
 }
 
+function classifyAgentFailure(code) {
+  if (code === 'UPSTREAM_TIMEOUT') return 'timeout';
+  if (['UPSTREAM_NETWORK_ERROR', 'BATCH_ERROR', 'REQUEST_CANCELLED'].includes(code))
+    return 'network';
+  if (['INVALID_AGENT_RESPONSE', 'AGENT_OUTPUT_TRUNCATED', 'INVALID_ACTION'].includes(code))
+    return 'format';
+  return 'validation';
+}
+
 function releaseWait() {
   clearTimeout(waitTimer);
   waitTimer = null;
@@ -157,6 +166,7 @@ function reset(nextSize = size) {
   if (connectionBatch?.controllers)
     for (const controller of connectionBatch.controllers) controller.abort();
   stopNarration();
+  gameId = newGameId();
   resetSpectator();
   voiceMessage = '';
   $('rulesBackdrop').classList.add('hidden');
@@ -172,7 +182,6 @@ function reset(nextSize = size) {
   autoTask = null;
   size = Zodiac ? 12 : nextSize;
   ruleSize = size;
-  gameId = newGameId();
   agentUsage = new Map();
   hostDiagnostics = false;
   recordTab = 'speeches';
@@ -199,6 +208,13 @@ async function start() {
   if (game.phase !== 'lobby') return;
   if (Zodiac) stopNarration();
   if (typeof prepareRecording === 'function' && !(await prepareRecording(epoch))) return;
+  if (typeof autoRecording!=='undefined' && autoRecording && typeof recordingReplay === 'function') {
+    const replay = recordingReplay;
+    recordingReplay = null;
+    try { await replay(); stopRecording(true); }
+    catch(error) { stopRecording(false); throw error; }
+    return;
+  }
   stopNarration();
   effects?.unlock();
   effects?.pause(false);
@@ -500,6 +516,8 @@ async function apiCall(
               ),
               gameId,
               requestId: attempt.requestId,
+              logicalActionId: attempt.logicalActionId,
+              attemptNumber: attempt.attemptNumber,
               action: {
                 task: attempt.task,
                 ...(attempt.task === 'speech'
@@ -691,6 +709,8 @@ function logAgentEvent(attempt, code, diagnostic = {}) {
       body: JSON.stringify({
         gameId: attempt.gameId || gameId,
         requestId: attempt.requestId,
+        logicalActionId: attempt.logicalActionId,
+        attemptNumber: attempt.attemptNumber,
         task: attempt.task,
         seat: attempt.id + 1,
         round: attempt.round,
@@ -703,6 +723,7 @@ function logAgentEvent(attempt, code, diagnostic = {}) {
         decisionWarning: action?.decisionWarning,
         previousRequestId: attempt.previousRequestId,
         retryKind: attempt.retryKind || (attempt.retry ? 'manual' : undefined),
+        failureType: validated ? undefined : classifyAgentFailure(code),
         jsonIssue: diagnostic.jsonIssue,
         responseChars: diagnostic.responseChars,
         validation: diagnostic.validation,
@@ -727,6 +748,9 @@ async function pauseAgentAction(id, task, error, attempt, token) {
       error.code,
     ),
     requestId: attempt?.requestId,
+    logicalActionId: attempt?.logicalActionId,
+    attemptNumber: attempt?.attemptNumber,
+    failureType: classifyAgentFailure(error.code),
     startedAt: attempt?.startedAt || Date.now(),
     endedAt: attempt?.endedAt || Date.now(),
     nextAt: null,
@@ -741,7 +765,7 @@ async function pauseAgentAction(id, task, error, attempt, token) {
   return awaitAPIRecovery(state, token);
 }
 
-function startAgentAttempt(id, task, preparation = null) {
+function startAgentAttempt(id, task, preparation = null, logicalActionId = null, attemptNumber = 0) {
   const attempt = {
     id,
     task,
@@ -751,6 +775,11 @@ function startAgentAttempt(id, task, preparation = null) {
       globalThis.crypto?.randomUUID?.() ||
       'agent-' + Date.now().toString(36) + '-' + (++agentRequestSequence).toString(36),
     startedAt: Date.now(),
+    logicalActionId:
+      logicalActionId ||
+      (globalThis.crypto?.randomUUID?.() ||
+        'logical-' + Date.now().toString(36) + '-' + (++agentRequestSequence).toString(36)),
+    attemptNumber,
     controller: new AbortController(),
     sent: false,
   };
@@ -800,7 +829,9 @@ async function decision(id, task, extra = {}, preparation = null) {
   const turnEpoch = epoch;
   let retrying = false,
     previousFailure = false,
-    previousRequestId;
+    previousRequestId,
+    logicalActionId,
+    attemptNumber = 0;
   while (turnEpoch === epoch) {
     if (!retrying && !(await waitForTurn(turnEpoch, 0))) return {};
     retrying = false;
@@ -845,12 +876,16 @@ async function decision(id, task, extra = {}, preparation = null) {
         null,
         previousFailure,
         previousRequestId,
+        logicalActionId,
+        attemptNumber,
       );
     }
     if (turnEpoch !== epoch || outcome.cancelled) return {};
     if (outcome.error) {
       previousFailure = true;
       previousRequestId = outcome.attempt?.requestId;
+      logicalActionId = outcome.attempt?.logicalActionId || logicalActionId;
+      attemptNumber = (outcome.attempt?.attemptNumber || attemptNumber) + 1;
       if (!(await pauseAgentAction(id, task, outcome.error, outcome.attempt, turnEpoch))) return {};
       retrying = true;
       continue;
@@ -881,10 +916,16 @@ function buildAgentContext(id, task, extra = {}, state = game) {
     );
   }
   if (Zodiac) {
+    context.evidenceStatus={history:context.decisionHistory?.length?'injected':'empty',
+      negotiation:!state.wolfNegotiation?.enabled?'disabled':state.wolfNegotiation.sessions?.[state.round]?.finished==='failed_classic'?'failed':context.wolfNegotiation?.messages?.length?'injected':'filtered'};
     context.players.forEach((p, i) => {
       p.sign = Zodiac.cast[i].sign;
     });
-    if (task === 'speech') context.discussionFocus = Zodiac.focus(context);
+    if (task === 'speech') {
+      context.recentOpenings=context.speeches.slice(-6).map(x=>x.text.split(/[，。！？]/u)[0]);
+      context.discussionFocus = Zodiac.focus(context);
+      context.discussionIndex = Zodiac.claimIndex(context);
+    }
     if (task === 'speech' || task === 'vote') context.stanceHistory = Zodiac.stanceHistory(context);
   }
   if (task === 'speech') {
@@ -961,7 +1002,10 @@ function buildAgentContext(id, task, extra = {}, state = game) {
       .wolfChoices(extra.firstRoundChoices)
       .map((p) => ({ seat: p.id + 1, target: p.target === null ? null : p.target + 1 }));
   }
-  context.allowedTargets = state.legalTargets(id, task);
+  context.allowedTargets =
+    task === 'night' && state.round === 1
+      ? state.candidateOrder(id, task)
+      : state.legalTargets(id, task);
   if (task === 'vote') context.factCatalog = NightfallSpeechFacts.catalog(context, true);
   if (task === 'night' && state.players[id].role === '女巫') {
     const options = state.witchOptions(extra.victim ?? null);
@@ -1034,7 +1078,7 @@ function agentMessages(id, profile, task, context, correction = '') {
           : '') +
         (Zodiac
           ? Zodiac.prompt(Zodiac.cast[id], context) +
-            'discussionFocus中的数字是公开发言sequence，包含自己旧发言、提到自己的发言、近期发言、新增信息和问题回应索引。只将本人明确认可的具体解释视为已回应，其他状态保持未确认。'
+            'discussionFocus中的数字是公开发言sequence，包含自己旧发言、提到自己的发言、近期发言、新增信息和问题回应索引。discussionIndex 同时记录每段发言的 coreClaims、evidenceRefs、responses 和 newJudgment，先核对这些结构化索引再决定是否复述。只将本人明确认可的具体解释视为已回应，其他状态保持未确认。'
           : '像真人朋友坐在桌边玩狼人杀，用自然口语和适度停顿表达怀疑、自信或紧张，避免报告腔、重复模板、括号动作或朗读标签。平常控制在 300—500 字左右，需要解释复杂推理时可以展开，最多 1400 个 Unicode 字符。') +
         NightfallSpeechFacts.claimInstructions +
         '只返回 {"speakerSeat":本人整数座号,"speech":"中文发言","claims":[结构化原子陈述]}'
@@ -1260,10 +1304,12 @@ async function requestAgentDecision(
   preparation = null,
   retry = false,
   previousRequestId,
+  logicalActionId,
+  attemptNumber = 0,
 ) {
   const profile = profiles[id],
     signature = speechConfigSignature(profile);
-  let attempt = startAgentAttempt(id, task, preparation);
+  let attempt = startAgentAttempt(id, task, preparation, logicalActionId, attemptNumber);
   attempt.retry = retry;
   attempt.previousRequestId = previousRequestId;
   try {
@@ -1341,7 +1387,13 @@ async function requestAgentDecision(
       logAgentEvent(attempt, validationError.code, validationError);
       endAgentAttempt(attempt);
       const previousRequestId = attempt.requestId;
-      attempt = startAgentAttempt(id, task, preparation);
+      attempt = startAgentAttempt(
+        id,
+        task,
+        preparation,
+        logicalActionId || attempt.logicalActionId,
+        (attempt.attemptNumber || 0) + 1,
+      );
       attempt.previousRequestId = previousRequestId;
       attempt.retryKind = validationError.speechAudit
         ? 'fact'
@@ -1436,6 +1488,10 @@ function startWolfChoices(actors, token, victim, firstRoundChoices = null) {
       error: null,
       storyLoaded: false,
       attempt: null,
+      logicalActionId:
+        globalThis.crypto?.randomUUID?.() ||
+        'logical-' + Date.now().toString(36) + '-' + (++agentRequestSequence).toString(36),
+      attemptNumber: 0,
     };
   }
   submitPreparedBatch(batch);
@@ -1541,9 +1597,18 @@ async function runNight(token = epoch) {
           actors.map((p) => p.id),
         );
         addObserver(event);
+        if(game.wolfNegotiation.enabled){
+          const picks=game.wolfChoices(wolfChoices);
+          await game.negotiateWolfChoices(actors,(id)=>({
+            recipients:actors.filter(p=>p.id!==id).map(p=>p.id),
+            content:'首轮提议'+(picks.find(x=>x.id===id)?.target==null?'空刀':(picks.find(x=>x.id===id).target+1)+' 号')
+          }));
+          if(token!==epoch)return;
+        }
         wolfChoices = await collectWolfChoices(actors, token, victim, wolfChoices);
         if (wolfChoices === null || token !== epoch) return;
       }
+      if(game.wolfNegotiation.enabled)game.finalizeWolfNegotiation(game.round,'wolf-'+game.round,wolfChoices);
       Object.assign(choices, wolfChoices);
       victim = game.wolfTarget(choices);
       prepareNightAction(
@@ -1717,6 +1782,7 @@ function retryVoteBatch() {
   if (!retry.length) return;
   for (const item of retry) {
     item.retried = true;
+    item.attemptNumber = (item.attempt?.attemptNumber || item.attemptNumber || 0) + 1;
     item.status = 'pending';
     item.error = null;
     item.result = null;
@@ -1794,6 +1860,8 @@ async function submitVoteItems(batch, items) {
             globalThis.crypto?.randomUUID?.() ||
             'vote-' + Date.now().toString(36) + '-' + (++agentRequestSequence).toString(36),
           startedAt: Date.now(),
+          logicalActionId: item.logicalActionId,
+          attemptNumber: item.attemptNumber || 0,
           sent: false,
           batch: true,
           retry: !!item.retried,
@@ -1855,6 +1923,8 @@ async function submitVoteItems(batch, items) {
             purpose: 'game-action',
             gameId,
             requestId: attempt.requestId,
+            logicalActionId: attempt.logicalActionId,
+            attemptNumber: attempt.attemptNumber,
             action: {
               task,
               ...(task === 'vote' ? { voteProtocolVersion: 1 } : {}),
@@ -2070,6 +2140,10 @@ function startVoteCollection(token, early = true) {
       error: null,
       storyLoaded: false,
       attempt: null,
+      logicalActionId:
+        globalThis.crypto?.randomUUID?.() ||
+        'logical-' + Date.now().toString(36) + '-' + (++agentRequestSequence).toString(36),
+      attemptNumber: 0,
     };
   }
   submitPreparedBatch(batch);
@@ -2178,6 +2252,7 @@ async function vote(token = epoch) {
   };
   const votes = await collectVotes(token);
   if (!votes || token !== epoch) return;
+  if(typeof lockAudienceQuiz==='function'&&globalThis.NightfallAudienceQuiz){renderAudienceQuiz();lockAudienceQuiz()}
   for (const p of game.alive()) {
     if (!game.canVote(p.id)) continue;
     votePresentation.votes[p.id] = votes[p.id];

@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const V = require('./voices.js');
+const VoiceModels = require('./voice-models.cjs');
 const Limits = require('./limits.js');
 const MAX_AUDIO = 8 * 1024 * 1024;
 const MAX_ATTEMPTS = 3;
@@ -32,6 +33,8 @@ function validateSpeech(body) {
     throw new SpeechError(400, 'INVALID_VOICE_STYLE', '声音风格或语速设置不正确');
   if (body.provider === 'neural' && !V.voices.some((v) => v.id === body.voice))
     throw new SpeechError(400, 'INVALID_VOICE', '请选择列表中的自然音色');
+  if (body.provider === 'neural' && body.model && !VoiceModels.models[body.model])
+    throw new SpeechError(400, 'INVALID_VOICE_MODEL', '请选择已配置的本地配音模型');
   if (body.provider === 'api') {
     if (
       typeof body.model !== 'string' ||
@@ -139,6 +142,7 @@ function pythonSpeech(body, { signal, spawnImpl = spawn } = {}) {
       JSON.stringify({
         text: V.spokenText(body.text),
         voice: body.voice,
+        model: body.model || 'qwen3_tts',
         ...V.prosody(body.style, body.speed, body.voice),
       }),
     );

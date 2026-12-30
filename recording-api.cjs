@@ -4,9 +4,17 @@ const { createReadStream, createWriteStream } = require('node:fs');
 const { pipeline } = require('node:stream/promises');
 const { Readable, Transform } = require('node:stream');
 const path = require('node:path');
-const { randomUUID } = require('node:crypto');
-const { run } = require('./video-media.cjs');
+const { randomUUID, createHash } = require('node:crypto');
+const { run, inspect } = require('./video-media.cjs');
 const { assertSameOrigin } = require('./request-guard.cjs');
+const {
+  EVENT_SCHEMA_VERSION,
+  eventFingerprint,
+  recordingManifest,
+  recordingState,
+  audioModeFor,
+} = require('./recording-manifest.cjs');
+const { normalizeContentSpec } = require('./content-mode.cjs');
 
 const zodiac = require('./zodiac.js');
 const privateNightEvents = new Set([
@@ -17,12 +25,20 @@ const privateNightEvents = new Set([
   'save',
   'poison',
   'witch-idle',
+  'hunter',
 ]);
 function transcriptData(job, entries) {
   return {
     version: 1,
+    eventSchemaVersion: EVENT_SCHEMA_VERSION,
     recordingId: job.id,
+    recordingStatus: job.status,
+    ...recordingState(job, entries),
+    ...(job.gameId ? { gameId: job.gameId } : {}),
+    ...(job.legacySource ? { migration: job.legacySource } : {}),
+    manifest: recordingManifest(job, entries),
     ...(job.edition === 'zodiac' ? { perspective: job.perspective, cast: job.cast } : {}),
+    ...(job.contentSpec ? { contentSpec: job.contentSpec } : {}),
     entries,
   };
 }
@@ -30,7 +46,7 @@ function eventFields(entry, job) {
   if (job.edition !== 'zodiac') return {};
   const validSeat = (x) => Number.isInteger(x) && x >= 0 && x < 12;
   const stage = ['initial', 'pk', 'lastWords'].includes(entry.stage) ? entry.stage : undefined;
-  if (entry.kind === 'dialogue') return { stage };
+  if (entry.kind === 'dialogue') return { eventKind: 'dialogue', stage };
   const { eventKind, voter, target } = entry;
   if (privateNightEvents.has(eventKind)) return { eventKind };
   if (
@@ -39,7 +55,17 @@ function eventFields(entry, job) {
     (target === null || validSeat(target)) &&
     ['initial', 'pk'].includes(stage)
   )
-    return { eventKind, voter, target, stage };
+    return {
+      eventKind,
+      voter,
+      target,
+      stage,
+      ...Object.fromEntries(
+        ['eligibleVoters', 'pkCandidates']
+          .filter((k) => Array.isArray(entry[k]) && entry[k].every(validSeat))
+          .map((k) => [k, [...new Set(entry[k])]]),
+      ),
+    };
   if (
     ['winner', 'no-winner'].includes(eventKind) &&
     entry.phase === 'ended' &&
@@ -101,7 +127,7 @@ async function convert(source, target, job = {}) {
       '0:a:0?',
       '-vf',
       job.capture?.version === 'portrait-1080-v2'
-        ? 'scale=1080:1920,setsar=1'
+        ? 'fps=30,scale=1080:1920,setsar=1'
         : 'scale=1080:1920:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:color=0x191310,setsar=1',
       '-c:v',
       'libx264',
@@ -126,6 +152,7 @@ function createRecordingAPI({
   sendJSON,
   readJSON,
   root = rootDir,
+  readOnly = false, archiveIds,
   transcode = convert,
   leaseMs = 45000,
   maxTotalBytes = 4 * GiB,
@@ -140,7 +167,38 @@ function createRecordingAPI({
   const dir = (job) => path.join(root, job.id);
   const raw = (job) => path.join(dir(job), job.filename + '.webm');
   const output = (job) => path.join(root, job.filename + '.mp4');
-  const transcriptFile = (job) => path.join(dir(job), 'transcript.json');
+  const transcriptFile = (job) =>
+    path.join(dir(job), job.legacySource ? 'transcript.v4.json' : 'transcript.json');
+  const mediaChecks = new WeakMap();
+  async function mediaState(job, file = output(job)) {
+    const stat = await fs.lstat(file).catch((e) => {
+      if (e.code !== 'ENOENT') throw e;
+      return null;
+    });
+    const missing = { hasMp4: false, mediaSha256: null };
+    if (!stat?.isFile() || !stat.size || stat.isSymbolicLink()) return missing;
+    const key = [stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs].join('/');
+    const cached = mediaChecks.get(job);
+    if (cached?.key === key) return cached.result;
+    if (transcode === convert) {
+      const meta = await inspect(file).catch(() => null);
+      if (!meta?.video || !meta.duration) return missing;
+    }
+    const hash = createHash('sha256');
+    for await (const part of createReadStream(file)) hash.update(part);
+    const result = { hasMp4: true, mediaSha256: hash.digest('hex') };
+    mediaChecks.set(job, { key, result });
+    return result;
+  }
+  async function refreshMedia(job) {
+    if (readOnly || job.status !== 'ready') return;
+    const media = await mediaState(job);
+    if (job.mediaSha256 && media.mediaSha256 !== job.mediaSha256) media.hasMp4 = false;
+    if (job.hasMp4 !== media.hasMp4 || (!job.mediaSha256 && media.hasMp4)) {
+      Object.assign(job, media, { mediaSha256: job.mediaSha256 || media.mediaSha256 });
+      await writeTranscript(job, await readTranscript(job));
+    }
+  }
   // Old ten-seat recordings are readable archives, never a new game mode.
   function ownsName(job, id) {
     return (
@@ -167,6 +225,8 @@ function createRecordingAPI({
       'recording.json.tmp',
       'transcript.json',
       'transcript.json.tmp',
+      'transcript.v4.json',
+      'transcript.v4.json.tmp',
       job.filename + '.webm',
       job.filename + '.webm.part',
     ]);
@@ -204,9 +264,10 @@ function createRecordingAPI({
       const { bytes, hasVideo } = await inspectFiles(job);
       if (job.status === 'ready' && !hasVideo) {
         entry.status = 'missing';
+        entry.materialReady = entry.publishable = false;
         entry.url = null;
       }
-      return { ...entry, bytes, canDelete: !inUse(job) };
+      return { ...entry, bytes, canDelete: !readOnly && !inUse(job) };
     } catch {
       return {
         ...entry,
@@ -268,8 +329,18 @@ function createRecordingAPI({
       createdAt: job.createdAt,
       roomSize: job.roomSize,
       ...(job.edition ? { edition: job.edition, perspective: job.perspective } : {}),
+      ...(job.contentSpec
+        ? {
+            contentSpec: job.contentSpec,
+            target_platform: job.contentSpec.target_platform,
+            content_mode: job.contentSpec.content_mode,
+            source_version: job.contentSpec.source_version,
+          }
+        : {}),
       story: job.story,
       status: job.status,
+      ...recordingState(job, job.transcriptEntries || []),
+      eventSchemaVersion: EVENT_SCHEMA_VERSION,
       capture: job.capture || null,
       complete: job.complete,
       filename: job.filename + '.mp4',
@@ -280,11 +351,11 @@ function createRecordingAPI({
       transcriptSrtUrl: transcript + '/srt',
       transcriptVttUrl: transcript + '/vtt',
       reason: job.reason || '',
-      url: job.status === 'ready' ? media + '/mp4' : null,
+      url: job.status === 'ready' && job.hasMp4 ? media + '/mp4' : null,
       rawUrl: job.status === 'failed' && job.hasRaw ? media + '/webm' : null,
     };
   }
-  function normalizeTranscriptEntry(entry, job) {
+  function normalizeTranscriptEntry(entry, job, strict = false) {
     if (
       !entry ||
       typeof entry !== 'object' ||
@@ -304,18 +375,103 @@ function createRecordingAPI({
     const text = Array.from(entry.text).slice(0, 1400).join('');
     if (!text) return null;
     const allowedKind = entry.kind === 'commentary' ? 'commentary' : 'dialogue';
-    return {
+    const person = allowedKind === 'dialogue' ? job.cast?.[entry.seat] : null;
+    const fields = eventFields({ ...entry, kind: allowedKind }, job);
+    const mode =
+      job.edition === 'zodiac'
+        ? audioModeFor({ ...entry, kind: allowedKind })
+        : entry.audioMode === 'caption_only'
+          ? 'caption_only'
+          : 'voice';
+    if (strict && job.edition === 'zodiac') {
+      const conflict = (reason) => {
+        throw new RecordingError(400, entry.id + ' · ' + reason);
+      };
+      if (
+        allowedKind === 'dialogue' &&
+        (!person ||
+          (entry.characterId && entry.characterId !== person.id) ||
+          (entry.name && entry.name !== person.name))
+      )
+        conflict('人物与座号不符');
+      if (allowedKind==='commentary' && (!fields.eventKind ||
+        (entry.visibility && entry.visibility !== (privateNightEvents.has(fields.eventKind)?'god':'public')) ||
+        (entry.phase==='hunter' && !['hunter','hunter-result','exile','dawn'].includes(fields.eventKind)))) conflict('缺少事件类型或可见范围冲突');
+      if (entry.audioMode && mode !== entry.audioMode) conflict('音频模式与事件类型不符');
+      if (entry.eventKind === 'vote-reveal') {
+        const match = /^(\d+)\s*号(?:玩家)?\s*(?:投给\s*(\d+)\s*号|弃票)/u.exec(text);
+        if (
+          fields.eventKind !== 'vote-reveal' ||
+          fields.target === fields.voter ||
+          (fields.eligibleVoters && !fields.eligibleVoters.includes(fields.voter)) ||
+          (fields.stage === 'pk' &&
+            fields.target !== null &&
+            fields.pkCandidates &&
+            !fields.pkCandidates.includes(fields.target)) ||
+          !match ||
+          Number(match[1]) !== entry.voter + 1 ||
+          (match[2] ? Number(match[2]) - 1 : null) !== entry.target
+        )
+          conflict('票型、资格或唱票原文不符');
+      }
+    }
+    const pages = [];
+    for (const page of Array.isArray(entry.captionPages) ? entry.captionPages : []) {
+      const previous = pages.at(-1);
+      if (
+        !page ||
+        !Number.isInteger(page.start) ||
+        !Number.isInteger(page.end) ||
+        page.start < (previous?.end ?? 0) ||
+        page.end <= page.start ||
+        page.end > text.length ||
+        typeof page.text !== 'string' ||
+        !page.text ||
+        text.slice(page.start, page.end) !== page.text ||
+        !Number.isFinite(page.firstMs) ||
+        !Number.isFinite(page.lastMs) ||
+        page.firstMs < (previous?.lastMs ?? startedMs) ||
+        page.lastMs < page.firstMs ||
+        (endedMs > startedMs && page.lastMs > endedMs)
+      ) {
+        if (strict) throw new RecordingError(400, entry.id + ' · 字幕页文字、时钟或区间不符');
+        continue;
+      }
+      pages.push({
+        start: page.start,
+        end: page.end,
+        text: page.text,
+        firstMs: Math.round(page.firstMs),
+        lastMs: Math.round(page.lastMs),
+      });
+    }
+    const normalized = {
       id: entry.id.slice(0, 100),
+      ...(Number.isSafeInteger(entry.sequence) && entry.sequence >= 0
+        ? { sequence: entry.sequence }
+        : {}),
+      ...(person
+        ? { characterId: person.id }
+        : allowedKind === 'dialogue' && typeof entry.characterId === 'string' && entry.characterId
+          ? { characterId: entry.characterId.slice(0, 120) }
+          : {}),
+      ...(pages.length ? { captionPages: pages } : {}),
+      visibility: privateNightEvents.has(fields.eventKind) ? 'god' : 'public',
       ...(Number.isSafeInteger(entry.syncRevision) && entry.syncRevision > 0
         ? { syncRevision: entry.syncRevision }
         : {}),
       kind: allowedKind,
-      ...eventFields(entry, job),
+      ...fields,
       seat: Number.isInteger(entry.seat) && entry.seat >= 0 && entry.seat < 12 ? entry.seat : null,
-      name: typeof entry.name === 'string' ? entry.name.slice(0, 120) : '',
+      name: person?.name || (typeof entry.name === 'string' ? entry.name.slice(0, 120) : ''),
       round: Number.isInteger(entry.round) && entry.round >= 0 ? entry.round : null,
       phase: typeof entry.phase === 'string' ? entry.phase.slice(0, 80) : '',
       text,
+      spokenText:
+        typeof entry.spokenText === 'string' && entry.spokenText
+          ? Array.from(entry.spokenText).slice(0, 1400).join('')
+          : text,
+      audioMode: mode,
       startedMs,
       endedMs,
       durationMs: endedMs - startedMs,
@@ -323,15 +479,42 @@ function createRecordingAPI({
         typeof entry.voiceProvider === 'string' ? entry.voiceProvider.slice(0, 40) : '',
       voice: typeof entry.voice === 'string' ? entry.voice.slice(0, 120) : '',
       voiceModel: typeof entry.voiceModel === 'string' ? entry.voiceModel.slice(0, 120) : '',
+      modelRequested:
+        typeof entry.modelRequested === 'string' ? entry.modelRequested.slice(0, 120) : '',
+      modelSelected:
+        typeof entry.modelSelected === 'string' ? entry.modelSelected.slice(0, 120) : '',
+      fallbackReason:
+        typeof entry.fallbackReason === 'string' ? entry.fallbackReason.slice(0, 240) : '',
       speechStatus: typeof entry.speechStatus === 'string' ? entry.speechStatus.slice(0, 40) : '',
       attempts: Number.isInteger(entry.attempts) && entry.attempts > 0 ? entry.attempts : 1,
       pausedMs: Math.max(0, Math.round(Number(entry.pausedMs) || 0)),
     };
+    normalized.eventFingerprint = eventFingerprint(normalized);
+    return normalized;
   }
   async function readTranscript(job) {
     if (Array.isArray(job.transcriptEntries)) return job.transcriptEntries;
     try {
-      const value = JSON.parse(await fs.readFile(transcriptFile(job), 'utf8'));
+      const original = path.join(dir(job), 'transcript.json');
+      let value = JSON.parse(await fs.readFile(original, 'utf8'));
+      if (value.recordingId && value.recordingId !== job.id)
+        throw new RecordingError(409, '台词录制编号不一致');
+      if ((value.eventSchemaVersion || 1) < EVENT_SCHEMA_VERSION) {
+        job.legacySource = {
+          eventSchemaVersion: value.eventSchemaVersion ?? 1,
+          recordingStatus: value.recordingStatus ?? null,
+          original: 'transcript.json',
+          reviewRequired: true,
+        };
+        const updated = await fs.readFile(transcriptFile(job), 'utf8').catch((e) => {
+          if (e.code !== 'ENOENT') throw e;
+          return null;
+        });
+        if (updated) value = JSON.parse(updated);
+      }
+      if (value.recordingId && value.recordingId !== job.id)
+        throw new RecordingError(409, '台词录制编号不一致');
+      if (value.gameId && job.gameId && value.gameId!==job.gameId) throw new RecordingError(409,'游戏编号不一致');
       job.transcriptEntries = Array.isArray(value.entries)
         ? value.entries.map((e) => normalizeTranscriptEntry(e, job)).filter(Boolean)
         : [];
@@ -346,7 +529,12 @@ function createRecordingAPI({
     const normalized = entries
       .map((e) => normalizeTranscriptEntry(e, job))
       .filter(Boolean)
-      .sort((a, b) => a.startedMs - b.startedMs || a.id.localeCompare(b.id));
+      .sort(
+        (a, b) =>
+          a.startedMs - b.startedMs ||
+          (a.sequence ?? Number.MAX_SAFE_INTEGER) - (b.sequence ?? Number.MAX_SAFE_INTEGER) ||
+          a.id.localeCompare(b.id),
+      );
     await fs.writeFile(
       transcriptFile(job) + '.tmp',
       JSON.stringify(transcriptData(job, normalized)),
@@ -463,6 +651,13 @@ function createRecordingAPI({
   async function* readParts(job, parts) {
     for (const name of parts) yield* createReadStream(path.join(dir(job), name));
   }
+  async function settleRecording(job, patch) {
+    return exclusive(job, async () => {
+      const entries = await readTranscript(job);
+      await save(job, patch);
+      await writeTranscript(job, entries);
+    });
+  }
   function assemble(job) {
     if (processing.has(job.id)) return;
     // Serializing encodes keeps simultaneous saves from taking resources away from play.
@@ -488,7 +683,7 @@ function createRecordingAPI({
         }
         if (!rawComplete) {
           if (!parts.length) {
-            await save(job, { status: 'empty', reason: '未收到可保存的录制片段。' });
+            await settleRecording(job, { status: 'empty', reason: '未收到可保存的录制片段。' });
             return;
           }
           await pipeline(Readable.from(readParts(job, parts)), createWriteStream(merged));
@@ -496,15 +691,18 @@ function createRecordingAPI({
           rawComplete = true;
         }
         await transcode(source, temp, job);
+        const media = await mediaState(job, temp);
+        if (!media.hasMp4) throw new Error('合成文件无有效画面');
         await fs.rename(temp, target);
-        await save(job, {
+        await settleRecording(job, {
+          ...media,
           status: 'ready',
           hasRaw: true,
           ...(parts.length
             ? { chunks: parts.length, complete: job.complete && parts.length === job.chunks }
             : {}),
         });
-        await fs.rm(source, { force: true }).catch(() => {});
+        // Keep the complete WebM as an independent source alongside the MP4.
         for (const part of parts)
           await fs.rm(path.join(dir(job), part), { force: true }).catch(() => {});
       } catch {
@@ -514,7 +712,10 @@ function createRecordingAPI({
         const reason =
           job.reason ||
           (hasRaw ? 'MP4 合成失败，已保留原始 WebM。' : '暂时无法合并，已保留收到的录制片段。');
-        await save(job, { status: 'failed', hasRaw, reason }).catch(() => {});
+        if (job.status !== 'ready')
+          await settleRecording(job, { status: 'failed', hasRaw, hasMp4: false, reason }).catch(
+            () => {},
+          );
       }
     });
     processing.set(job.id, task);
@@ -531,12 +732,13 @@ function createRecordingAPI({
     }
     return (job.bytes = total);
   }
-  async function finish(job, complete, expected, reason) {
+  async function finish(job, complete, expected, reason, expectedEvents) {
     if (job.status !== 'recording') return;
     const count = (await chunks(job)).length;
     await save(job, {
       status: 'saving',
       chunks: count,
+      ...(Number.isSafeInteger(expectedEvents) && expectedEvents >= 0 ? { expectedEvents } : {}),
       complete: complete && count === expected,
       reason: complete && count === expected ? '' : reason || '录制中断，保存已收到的片段。',
     });
@@ -553,7 +755,7 @@ function createRecordingAPI({
   async function recover() {
     if ((await fs.lstat(root).catch(() => null))?.isSymbolicLink()) throw unsafe();
     for (const name of await files(root)) {
-      if (!idPattern.test(name)) continue;
+      if (!idPattern.test(name)|| (archiveIds && !archiveIds.includes(name))) continue;
       try {
         await regularDirectory(path.join(root, name));
         if (!(await fs.lstat(path.join(root, name, 'recording.json'))).isFile()) continue;
@@ -561,8 +763,19 @@ function createRecordingAPI({
         if (!ownsName(job, name)) continue;
         jobs.set(job.id, job);
         await readTranscript(job);
+        if(readOnly){
+          if(job.status==='ready')job.hasMp4=(await fs.stat(output(job)).catch(()=>null))?.size>0;
+          continue;
+        }
         if (job.status === 'recording') await finish(job, false);
         else if (job.status === 'saving') assemble(job);
+        else if (job.transcriptEntries.length) {
+          const media =
+            job.status === 'ready' ? await mediaState(job) : { hasMp4: false, mediaSha256: null };
+          if (job.mediaSha256 && media.mediaSha256 !== job.mediaSha256) media.hasMp4 = false;
+          Object.assign(job, media, { mediaSha256: job.mediaSha256 || media.mediaSha256 });
+          await writeTranscript(job, job.transcriptEntries);
+        }
       } catch {
         /* Other local files do not prevent recovery. */
       }
@@ -678,12 +891,13 @@ function createRecordingAPI({
     try {
       const sameOrigin = 'http://' + req.headers.host;
       const reading = req.method === 'GET' || req.method === 'HEAD';
+      if(readOnly && !reading)throw new RecordingError(403,'只读归档');
       if (!assertSameOrigin(req, { write: !reading }))
         throw new RecordingError(403, '请从游戏本机地址打开录制功能。');
       res.setHeader('Cache-Control', 'no-store');
       loaded ??= recover();
       await loaded;
-      if (!interval) {
+      if (!readOnly && !interval) {
         interval = setInterval(sweep, 3000);
         interval.unref();
       }
@@ -704,7 +918,50 @@ function createRecordingAPI({
               .map(publicJob),
           });
         if (req.method === 'POST') {
-          const { roomSize, story, capture, edition, perspective } = await readJSON(req, 4096);
+          const {
+            roomSize,
+            story,
+            capture,
+            edition,
+            perspective,
+            gameId,
+            target_platform,
+            content_mode,
+            source_version,
+            frame_version,
+            caption_version,
+            title_version,
+            review_status,
+          } = await readJSON(
+            req,
+            4096,
+          );
+          let contentSpec;
+          if (
+            [
+              target_platform,
+              content_mode,
+              source_version,
+              frame_version,
+              caption_version,
+              title_version,
+              review_status,
+            ].some((value) => value !== undefined)
+          ) {
+            try {
+              contentSpec = normalizeContentSpec({
+                target_platform,
+                content_mode,
+                source_version,
+                frame_version,
+                caption_version,
+                title_version,
+                review_status,
+              });
+            } catch (error) {
+              throw new RecordingError(400, error.message);
+            }
+          }
           if (
             edition === 'zodiac' &&
             (roomSize !== 12 || story || !['public', 'god'].includes(perspective))
@@ -720,6 +977,9 @@ function createRecordingAPI({
                 (n) => Number.isFinite(n) && n > 0 && n <= 16384,
               ) ||
               !capture.region ||
+              capture.cropped === false ||
+              Math.abs(capture.region.width - capture.region.height * 9 / 16) > 3 ||
+              (capture.cropped && (capture.region.width !== capture.sourceWidth || capture.region.height !== capture.sourceHeight)) ||
               capture.region.width <= 0 ||
               capture.region.height <= 0 ||
               capture.region.x + capture.region.width > capture.sourceWidth + 1 ||
@@ -746,7 +1006,11 @@ function createRecordingAPI({
             id,
             createdAt,
             roomSize,
+            ...(typeof gameId === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(gameId)
+              ? { gameId }
+              : {}),
             ...(edition === 'zodiac' ? { edition, perspective, cast: zodiac.roster() } : {}),
+            ...(contentSpec ? { contentSpec } : {}),
             ...(capture
               ? {
                   capture: {
@@ -754,6 +1018,7 @@ function createRecordingAPI({
                     width: 1080,
                     height: 1920,
                     mode: capture.mode,
+                    ...(capture.cropped === true ? {cropped:true} : {}),
                     sourceWidth: capture.sourceWidth,
                     sourceHeight: capture.sourceHeight,
                     region: capture.region,
@@ -789,6 +1054,8 @@ function createRecordingAPI({
         return sendJSON(res, 200, await exclusive(job, () => removeRecording(job)));
       }
       if (job.deleting) throw new RecordingError(409, '正在清理此录像。');
+      if (reading && (!action || action.startsWith('transcript')))
+        await exclusive(job, () => refreshMedia(job));
       if (!action && req.method === 'GET') {
         await readTranscript(job);
         return sendJSON(res, 200, publicJob(job));
@@ -813,15 +1080,24 @@ function createRecordingAPI({
         const body = await readJSON(req, 2 * 1024 * 1024),
           incoming = Array.isArray(body?.entries) ? body.entries : [];
         const transcriptCount = await exclusive(job, async () => {
+          if (body?.recordingId && body.recordingId !== job.id)
+            throw new RecordingError(400, '台词录制编号不一致');
+          await refreshMedia(job);
           const current = await readTranscript(job);
           const merged = new Map(current.map((entry) => [entry.id, entry]));
           let changed = false;
           for (const entry of incoming) {
-            const next = normalizeTranscriptEntry(entry, job);
-            if (!next) continue;
-            const previous = merged.get(next.id);
-            if (previous?.syncRevision && previous.syncRevision >= (next.syncRevision || 0))
+            const existing = merged.get(entry?.id);
+            if (existing?.syncRevision && existing.syncRevision >= (entry.syncRevision || 0))
               continue;
+            const next = normalizeTranscriptEntry(entry, job, true);
+            if (!next) continue;
+            if (
+              job.edition === 'zodiac' &&
+              next.sequence != null &&
+              [...merged.values()].some((e) => e.id !== next.id && e.sequence === next.sequence)
+            )
+              throw new RecordingError(400, next.id + ' · 序号重复');
             merged.set(next.id, next);
             changed = true;
           }
@@ -839,8 +1115,10 @@ function createRecordingAPI({
         return sendJSON(res, 200, publicJob(job));
       }
       if (req.method === 'POST' && action === 'finish') {
-        const { complete, expected } = await readJSON(req, 2048);
-        await exclusive(job, () => finish(job, complete === true, expected));
+        const { complete, expected, expectedEvents } = await readJSON(req, 2048);
+        await exclusive(job, () =>
+          finish(job, complete === true, expected, undefined, expectedEvents),
+        );
         return sendJSON(res, 200, publicJob(job));
       }
       if (req.method === 'POST' && action === 'retry') {

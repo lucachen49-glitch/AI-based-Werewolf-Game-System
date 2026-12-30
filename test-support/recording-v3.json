@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "eventSchemaVersion": 3,
+  "recordingId": "fixture",
+  "recordingStatus": "recording",
+  "perspective": "public",
+  "cast": [{ "seat": 0, "id": "aries", "name": "小燃" }],
+  "entries": [
+    {
+      "id": "line",
+      "sequence": 0,
+      "syncRevision": 2,
+      "kind": "dialogue",
+      "stage": "pk",
+      "seat": 0,
+      "name": "小燃",
+      "round": 1,
+      "phase": "discussion",
+      "text": "🙂我投10号。",
+      "spokenText": "🙂我投十号。",
+      "startedMs": 100,
+      "endedMs": 1100,
+      "captionPages": [
+        { "start": 0, "end": 4, "text": "🙂我投", "firstMs": 100, "lastMs": 500 },
+        { "start": 4, "end": 8, "text": "10号。", "firstMs": 500, "lastMs": 1100 }
+      ]
+    },
+    {
+      "id": "vote",
+      "sequence": 1,
+      "syncRevision": 2,
+      "kind": "commentary",
+      "eventKind": "vote-reveal",
+      "round": 1,
+      "phase": "voting",
+      "stage": "initial",
+      "voter": 0,
+      "target": null,
+      "text": "1 号玩家弃票。",
+      "startedMs": 1200,
+      "endedMs": 1700
+    },
+    {
+      "id": "summary",
+      "sequence": 2,
+      "syncRevision": 2,
+      "kind": "commentary",
+      "eventKind": "vote-summary",
+      "round": 1,
+      "phase": "voting",
+      "stage": "initial",
+      "text": "首投结果，弃票 1票。",
+      "startedMs": 1800,
+      "endedMs": 2200
+    }
+  ]
+}

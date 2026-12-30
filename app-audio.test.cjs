@@ -35,6 +35,8 @@ test('短字幕保留全文、逐字揭示并分句切换，边界字符不抢�
   assert.equal(captionFrame(parts, 0, parts[0].end).index, 0);
   assert.equal(captionFrame(parts, 0, parts[0].end + 1).index, 1);
   assert.ok(captionFrame(parts, 0.15).text.length < text.length);
+  const report = captionFrame(speechSegments('3、6号当时都只是暂时偏信。'), 0.15);
+  assert.ok(report.start === 0 && report.end > report.start);
 });
 
 test('字幕按音频进度更新，暂停冻结，重置隔离旧的播放回调', async () => {
@@ -1433,4 +1435,45 @@ test('语音失败暂停期间下一位结果只暂存，无声继续后按实�
   await running;
   assert.equal(chat.length, 2);
   assert.equal(speechCalls, 1);
+});
+
+test('声音模型下拉框通过 DOM 文本节点呈现，不解析模型标签为 HTML', () => {
+  const { context } = setup();
+  const run = (code) => vm.runInContext(code, context);
+  const options = [];
+  const control = run("$('voiceLocalModelInput')");
+  control.replaceChildren = (...nodes) => options.push(...nodes);
+  context.document.createElement = (name) => ({ tagName: name });
+  run('fillVoiceForm({},0)');
+  assert.ok(options.length > 0);
+  assert.ok(
+    options.every((option) => option.tagName === 'option' && option.value && option.textContent),
+  );
+  assert.equal(control.innerHTML, '');
+});
+
+test('系统对白最后一次边界回调后刷新实测末页，先记录再结束', async () => {
+  const { context } = setup(new Map(), false, true, false, true);
+  const read = (code) => vm.runInContext(code, context);
+  const { spoken } = installSpeech(context);
+  const pages = new Map();
+  context.recordingTranscriptBegin = () => 'sample';
+  context.recordingTranscriptCaption = (id, page) => pages.set(page.start, page.text);
+  let observed;
+  context.recordingTranscriptEnd = () => {
+    observed = [...pages.values()].join('');
+  };
+  read(
+    "game.start();game.phase='discussion';voiceEnabled=true;profiles[0].voiceProvider='system';profiles[0].voiceMatch='custom'",
+  );
+  const body = '第一句要看票型，🙂10号说过什么？';
+  context.body = body;
+  const playing = read('showPlayerSpeech({id:0,text:body})');
+  await until(() => spoken.length === 1);
+  const u = spoken[0];
+  u.onstart();
+  for (let i = 0; i < body.length - 1; i++) u.onboundary({ charIndex: i });
+  u.onend();
+  await playing;
+  assert.equal(observed, body);
 });

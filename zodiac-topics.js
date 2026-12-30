@@ -187,12 +187,40 @@
     dialog.dataset.recording = job.id;
     dialog.showModal();
     try {
-      const response = await fetch(job.transcriptUrl, { cache: 'no-store' });
+      const response = await fetch('/api/zodiac/topics/'+encodeURIComponent(job.id), { cache: 'no-store' });
       const data = await response.json();
       if (dialog.dataset.recording !== job.id) return;
       if (!response.ok || data.recordingId !== job.id) throw Error();
-      const items = pick(data);
+      const items = data.items;
+      const evidence=document.createElement('section')
+      evidence.className='z-evidence'
+      const showEvidence=async(source,item)=>{
+        const key=source.id
+        evidence.dataset.active=key
+        const res=await fetch('/api/zodiac/event/'+job.id+'/'+key,{cache:'no-store'})
+        if(evidence.dataset.active!==key||dialog.dataset.recording!==job.id)return
+        if(!res.ok){evidence.textContent='证据不可用';return}
+        const {event,cast}=await res.json()
+        evidence.replaceChildren()
+        const put=(tag,text)=>{const el=document.createElement(tag);el.textContent=text;evidence.append(el);return el}
+        put('small','原始事件重绘 · '+time(event.startedMs)+' · '+source.label)
+        if(item.type==='correction'&&item.sources.slice(0,2).includes(source)){
+          for(const who of item.sources.slice(0,2)){
+            const person=cast.find(p=>p.seat===who.seat)
+            const chip=put('span',(who.seat+1)+' 号 '+person.name)
+            chip.className=who.id===key?'speaking':''
+            const image=document.createElement('img')
+            image.src='assets/zodiac/'+person.id+'-thumb.webp';chip.prepend(image)
+          }
+        }
+        put('p',event.text)
+        if(event.revealedRoles)put('p',event.revealedRoles.map((r,i)=>(i+1)+' 号 '+r).join(' · '))
+        evidence.dataset.shown=key
+        evidence.scrollIntoView({block:'start'})
+      }
       content.textContent = items.length ? '' : '本局暂无可核实的争议片段。';
+      if(!items.length)content.textContent+=' 核对 '+JSON.stringify(data.diagnostics)
+      content.append(evidence)
       for (const item of items) {
         const box = document.createElement('article');
         const line = (tag, text) => {
@@ -202,11 +230,13 @@
           return node;
         };
         line('h3', item.title);
+        box.dataset.type=item.type
+        line('small',item.visiblePerspective+' · '+item.score+' 分 · '+item.uncertainty)
         for (const source of item.sources) {
           const link = line('a', '▶ ' + time(source.startedMs) + ' · ' + source.label);
-          link.href = job.url + '#t=' + (source.startedMs / 1000).toFixed(3);
-          link.target = '_blank';
-          link.rel = 'noopener';
+          link.href='#'+source.id
+          link.dataset.event=source.id
+          link.onclick=ev=>{ev.preventDefault();void showEvidence(source,item)}
           line('p', source.text);
         }
         line('strong', item.question);
@@ -219,7 +249,18 @@
             copy.textContent = '请手动选中文字复制';
           }
         };
+        const select=line('button','选为制作台主题');
+        select.dataset.topicId=item.id;
+        select.onclick=()=>{
+          try{
+            localStorage.setItem('nightfall-selected-topic-v1',JSON.stringify({recordingId:job.id,topicId:item.id,
+              topicVersion:'zodiac-director-v3',sourceEventIds:item.sourceEventIds,perspective:item.visiblePerspective,selectedBy:'manual'}));
+            select.textContent='已选中，前往制作台';
+            select.dataset.selected='true';
+          }catch{select.textContent='浏览器无法保存选题'}
+        };
         content.append(box);
+        box.append(select);
       }
     } catch {
       if (dialog.dataset.recording === job.id)

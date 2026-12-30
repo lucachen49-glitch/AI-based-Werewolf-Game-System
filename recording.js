@@ -3,12 +3,38 @@ let activeRecording = null,
   recordingPreparing = false,
   recordingConfigPause = null,
   recordingNotice = '';
-let autoRecording = false;
+let autoRecording = false, recordingReplay = null;
 const removedRecordings = new Set();
 const recordingTranscriptPendingKey = 'nightfall-recording-transcript-pending-v1';
 const recordingTranscriptOutbox = new Map();
 const recordingTranscriptUploads = new Map();
 const recordingTranscriptBatchSize = 32;
+function recordingContentSpec() {
+  const value =
+    globalThis.NightfallContentSpec ||
+    globalThis.contentSpec ||
+    (typeof spectatorPrefs === 'object' && spectatorPrefs ? spectatorPrefs.contentSpec : null) ||
+    typeof document !== 'undefined'
+      ? {
+          target_platform: document.getElementById('targetPlatformInput')?.value,
+          content_mode: document.getElementById('contentModeInput')?.value,
+        }
+      : {};
+  const target = String(value.target_platform || value.targetPlatform || '').trim();
+  const mode = String(value.content_mode || value.contentMode || '').trim();
+  const currentGameId = typeof gameId === 'string' ? gameId : '';
+  const source = String(value.source_version || value.sourceVersion || currentGameId || '').trim();
+  if (!target || !mode || !source) return {};
+  return {
+    target_platform: target,
+    content_mode: mode,
+    source_version: source,
+    ...(value.frame_version ? { frame_version: String(value.frame_version) } : {}),
+    ...(value.caption_version ? { caption_version: String(value.caption_version) } : {}),
+    ...(value.title_version ? { title_version: String(value.title_version) } : {}),
+    ...(value.review_status ? { review_status: String(value.review_status) } : {}),
+  };
+}
 function recordingTimelineNow(session = activeRecording) {
   if (!session) return 0;
   const pause = Number(session.pausedMs) || 0;
@@ -29,6 +55,9 @@ function recordingSetPauseReason(reason, value) {
   } else if (!value && had) {
     session.pauseReasons.delete(reason);
     if (!session.pauseReasons.size && session.timelinePausedAt) {
+      try { session.surface?.validate?.(); } catch (error) {
+        session.failed=true; stopRecording(false); recordingStatus(error.message,{sticky:true});return;
+      }
       if (session.recorder?.state === 'paused') session.recorder.resume();
       session.pausedMs = (Number(session.pausedMs) || 0) + Date.now() - session.timelinePausedAt;
       session.timelinePausedAt = 0;
@@ -81,7 +110,7 @@ function recordingTranscriptSync(id) {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         signal: AbortSignal.timeout(10000),
-        body: JSON.stringify({ entries: batch }),
+        body: JSON.stringify({ recordingId: id, entries: batch }),
       });
       if (removedRecordings.has(id)) return;
       queued = recordingTranscriptChanges(id);
@@ -102,7 +131,10 @@ function recordingTranscriptUpload(session, changed) {
   const queued = recordingTranscriptChanges(session.id);
   for (const entry of changed) {
     entry.syncRevision = (entry.syncRevision || 0) + 1;
-    queued.set(entry.id, { ...entry });
+    queued.set(entry.id, {
+      ...entry,
+      ...(entry.captionPages ? { captionPages: entry.captionPages.map((p) => ({ ...p })) } : {}),
+    });
   }
   if (queued.size) {
     recordingTranscriptOutbox.set(session.id, queued);
@@ -120,6 +152,7 @@ function recordingTranscriptBegin(meta = {}) {
     : 'entry-' + Date.now() + '-' + Math.random().toString(36).slice(2);
   const entry = {
     id,
+    sequence: session.transcriptEntries.length,
     kind: meta.kind === 'commentary' ? 'commentary' : 'dialogue',
     seat: Number.isInteger(meta.seat) ? meta.seat : null,
     name: String(meta.name || ''),
@@ -137,9 +170,16 @@ function recordingTranscriptBegin(meta = {}) {
         '',
     ),
     text,
+    spokenText: String(meta.spokenText || text),
+    audioMode: meta.audioMode === 'caption_only' ? 'caption_only' : 'voice',
+    ...(typeof meta.characterId === 'string' && meta.characterId
+      ? { characterId: meta.characterId.slice(0, 120) }
+      : {}),
     ...(globalThis.NightfallZodiac
       ? {
-          eventKind: meta.eventKind,
+          eventKind: meta.kind === 'commentary' ? meta.eventKind : 'dialogue',
+          eligibleVoters: meta.eligibleVoters,
+          pkCandidates: meta.pkCandidates,
           stage: meta.stage,
           voter: meta.voter,
           target: meta.target,
@@ -152,6 +192,9 @@ function recordingTranscriptBegin(meta = {}) {
     voiceProvider: String(meta.voiceProvider || ''),
     voice: String(meta.voice || ''),
     voiceModel: String(meta.voiceModel || ''),
+    modelRequested: String(meta.modelRequested || meta.voiceModel || ''),
+    modelSelected: String(meta.modelSelected || meta.voiceModel || ''),
+    fallbackReason: String(meta.fallbackReason || ''),
     speechStatus: String(meta.speechStatus || 'playing'),
     attempts: Number.isInteger(meta.attempts) && meta.attempts > 0 ? meta.attempts : 1,
     pausedMs: 0,
@@ -159,6 +202,37 @@ function recordingTranscriptBegin(meta = {}) {
   session.transcriptEntries.push(entry);
   recordingTranscriptUpload(session, [entry]);
   return id;
+}
+function recordingTranscriptCaption(id, frame) {
+  const session = activeRecording;
+  const entry = session?.transcriptEntries.find((item) => item.id === id);
+  if (
+    !entry ||
+    entry.endedMs ||
+    session.stopping ||
+    session.timelinePausedAt ||
+    !Number.isInteger(frame.start) ||
+    !Number.isInteger(frame.end) ||
+    !frame.text ||
+    frame.start < 0 ||
+    frame.end > entry.text.length ||
+    !entry.text.slice(frame.start, frame.end).startsWith(frame.text)
+  )
+    return;
+  const pages = entry.captionPages || (entry.captionPages = []);
+  const previous = pages.at(-1);
+  const now = recordingTimelineNow(session);
+  const end = frame.start + frame.text.length;
+  if (previous?.start === frame.start) {
+    if (end < previous.end) return;
+    Object.assign(previous, { text: frame.text, end, lastMs: now });
+    return;
+  }
+  if (previous && previous.end > frame.start) return;
+  if (previous) previous.lastMs = now;
+  pages.push({ start: frame.start, end, text: frame.text, firstMs: now, lastMs: now });
+  // Page changes and transcript end flush the accumulated evidence together.
+  recordingTranscriptUpload(session, [entry]);
 }
 function recordingTranscriptUpdate(id, patch = {}) {
   const session = activeRecording;
@@ -175,7 +249,10 @@ function recordingTranscriptEnd(id, status = 'played') {
   if (!session || !id) return;
   const entry = session.transcriptEntries.find((item) => item.id === id);
   if (!entry) return;
+  if (entry.endedMs) return;
   const ended = recordingTimelineNow(session);
+  const page = entry.captionPages?.at(-1);
+  if (page) page.lastMs = ended;
   recordingTranscriptUpdate(id, {
     endedMs: Math.max(entry.startedMs, ended),
     durationMs: Math.max(0, ended - entry.startedMs),
@@ -192,6 +269,8 @@ function recordingTranscriptFinalize(session) {
       entry.endedMs = Math.max(entry.startedMs, ended);
       entry.durationMs = entry.endedMs - entry.startedMs;
       entry.speechStatus = 'interrupted';
+      const page = entry.captionPages?.at(-1);
+      if (page) page.lastMs = entry.endedMs;
       changed.push(entry);
     }
   }
@@ -347,8 +426,18 @@ function recordingRenderList(items) {
       job.roomSize +
       ' 人 · ' +
       new Date(job.createdAt).toLocaleString('zh-CN', { hour12: false }) +
+      (job.contentSpec
+        ? ' · ' + job.contentSpec.target_platform + ' / ' + job.contentSpec.content_mode
+        : '') +
       (job.transcriptCount ? ' · ' + job.transcriptCount + ' 条对白/旁白' : '') +
       recordingTranscriptStatus(job.id) +
+      (job.archiveReadable ? ' · 归档可读' : '') +
+      (job.sourceImportable?' · 数据可导入':'') + (job.needsRebuild?' · 画面需重建':'') +
+      (job.machineChecked?' · 机器已核验':'') + (job.humanReviewed?' · 已人工复核':'') +
+      (job.materialReady && !recordingTranscriptChanges(job.id).size
+        ? ' · 素材可剪辑'
+        : ' · 素材待核验') +
+      (job.releaseReady ? ' · 成片已验收' : ' · 成片未验收') +
       (job.reason ? ' · ' + job.reason : '');
     if (job.edition === 'zodiac')
       label.textContent =
@@ -451,12 +540,14 @@ function initRecording() {
 // Start the timeout only after permission has been granted. Some browsers
 // never settle cropTo() or video.play() if the shared tab is resized.
 async function prepareCaptureSurface(stream, track, frame) {
+  const restrict = typeof track.restrictTo === 'function' && !!globalThis.RestrictionTarget;
   const cropped = typeof track.cropTo === 'function' && !!globalThis.CropTarget;
   let expired = false,
     timer;
   async function initialize() {
     if (cropped) await track.cropTo(await CropTarget.fromElement(frame));
-    else await track.restrictTo(await RestrictionTarget.fromElement(frame));
+    else if(restrict) await track.restrictTo(await RestrictionTarget.fromElement(frame));
+    else throw Error('当前浏览器未提供可用画框裁剪能力');
     if (expired) return;
     const surface = await NightfallRecordingSurface.create(stream, frame, {
       cropped: true,
@@ -525,8 +616,13 @@ async function prepareRecording(token) {
         roomSize: size,
         story: typeof selectedStoryId !== 'undefined' && !!selectedStoryId,
         capture: surface.metadata,
+        ...recordingContentSpec(),
         ...(globalThis.NightfallZodiac
-          ? { edition: 'zodiac', perspective: spectatorPrefs.perspective }
+          ? {
+              edition: 'zodiac',
+              perspective: spectatorPrefs.perspective,
+              gameId: typeof gameId === 'string' ? gameId : undefined,
+            }
           : {}),
       }),
     );
@@ -595,6 +691,10 @@ async function prepareRecording(token) {
     recorder.onstop = () => {
       void finishRecording(session);
     };
+    track.addEventListener('captureinvalid', (event) => {
+      if (activeRecording !== session || session.stopping) return;
+      session.failed=true; stopRecording(false); recordingStatus(event.detail,{sticky:true});
+    });
     track.addEventListener('ended', () => {
       if (activeRecording === session && !session.stopping) {
         recordingStatus('标签页共享已停止，本局录像将保存为未完局。');
@@ -661,7 +761,11 @@ async function finishRecording(session) {
   try {
     await recordingRequest(
       '/api/recordings/' + session.id + '/finish',
-      recordingJSON({ complete: session.complete && !session.failed, expected: session.count }),
+      recordingJSON({
+        complete: session.complete && !session.failed,
+        expected: session.count,
+        ...(globalThis.NightfallZodiac ? { expectedEvents: session.transcriptEntries.length } : {}),
+      }),
     );
     if (activeRecording === session)
       recordingStatus(
@@ -694,4 +798,9 @@ function recordingCloseConfig() {
 }
 
 if (typeof module === 'object' && module.exports)
-  module.exports = { recordingLatestPlayback, recordingLatestJob, recordingStatusForJobs };
+  module.exports = {
+    recordingLatestPlayback,
+    recordingLatestJob,
+    recordingStatusForJobs,
+    recordingContentSpec,
+  };

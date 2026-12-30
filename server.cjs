@@ -399,6 +399,14 @@ function assistantOutputText(data) {
   return text || undefined;
 }
 
+function classifyAgentFailure(code) {
+  if (code === 'UPSTREAM_TIMEOUT') return 'timeout';
+  if (['UPSTREAM_NETWORK_ERROR', 'REQUEST_CANCELLED'].includes(code)) return 'network';
+  if (['INVALID_AGENT_RESPONSE', 'AGENT_OUTPUT_TRUNCATED', 'INVALID_ACTION'].includes(code))
+    return 'format';
+  return 'validation';
+}
+
 function createStreamModeCache({ now = Date.now, ttlMs = 600000, maxEntries = 128 } = {}) {
   const entries = new Map();
   const identity = (endpoint, model, credential) =>
@@ -463,6 +471,8 @@ async function executeChat(body, options, controller, onRequest = () => {}) {
       } catch {}
       const metadata = safeEntry({
         requestId: body.requestId,
+          logicalActionId: body.logicalActionId || body.action?.logicalActionId,
+          attemptNumber: body.attemptNumber ?? body.action?.attemptNumber,
         gameId: body.gameId,
         task: body.action?.task,
         seat: body.action?.seat,
@@ -473,6 +483,8 @@ async function executeChat(body, options, controller, onRequest = () => {}) {
       });
       diagnostic = {
         requestId: metadata.requestId || randomUUID(),
+        logicalActionId: metadata.logicalActionId,
+        attemptNumber: metadata.attemptNumber,
         gameId: metadata.gameId,
         task: metadata.task,
         seat: metadata.seat,
@@ -712,6 +724,7 @@ async function executeChat(body, options, controller, onRequest = () => {}) {
       ...(failure.code === 'UPSTREAM_TIMEOUT'
         ? { timeoutPhase: timedOut ? timeoutPhase : 'unknown', timeoutLimitMs: requestTimeoutMs }
         : {}),
+      failureType: classifyAgentFailure(failure.code),
       assistantResponse: diagnostic?.assistantResponse,
     });
     if (diagnostic) failure.requestId = diagnostic.requestId;
@@ -893,6 +906,11 @@ async function handleAgentEvent(req, res, agentLogger) {
       !body ||
       typeof body.requestId !== 'string' ||
       !/^[-a-zA-Z0-9_]{1,80}$/.test(body.requestId) ||
+      (body.logicalActionId !== undefined &&
+        (typeof body.logicalActionId !== 'string' ||
+          !/^[a-zA-Z0-9_-]{1,100}$/.test(body.logicalActionId))) ||
+      (body.attemptNumber !== undefined &&
+        (!Number.isSafeInteger(body.attemptNumber) || body.attemptNumber < 0)) ||
       (body.gameId !== undefined &&
         (typeof body.gameId !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(body.gameId))) ||
       !codes.has(body.code)
@@ -1166,6 +1184,7 @@ function createServer({
   videoJobs,
   artJobs,
   recordingOptions,
+  studioOptions,
   recoverVideoJobs = true,
   agentConfigStore = createAgentConfigStore(),
   allowLoopbackUpstream = localUpstreamDefault(),
@@ -1240,6 +1259,7 @@ function createServer({
     readJSON,
     ...recordingOptions,
   });
+  const zodiacApi=require('./zodiac-api.cjs').createZodiacApi({sendJSON,readJSON,options:studioOptions});
   const server = http.createServer((req, res) => {
     if (!validHost(req))
       return sendJSON(res, 403, {
@@ -1262,6 +1282,7 @@ function createServer({
       void stories.handle(req, res, name);
       return;
     }
+    if(name.startsWith('api/zodiac/')){void zodiacApi(req,res,name);return;}
     if (/^api\/recordings(?:\/|$)/.test(name)) {
       void recordings.handle(req, res, name);
       return;

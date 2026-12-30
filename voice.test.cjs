@@ -5,6 +5,7 @@ const { once } = require('node:events');
 const { createServer } = require('./server.cjs');
 const { speechAudio, normalizeSpeechEndpoint } = require('./voice.cjs');
 const V = require('./voices.js');
+const VoiceModels = require('./voice-models.cjs');
 const audio = Buffer.concat([Buffer.from('ID3'), Buffer.alloc(512)]);
 const body = {
   provider: 'neural',
@@ -59,6 +60,17 @@ test('12 个独立默认音色、情绪从公开台词判定，固定风格优�
   assert.equal(V.emotion('为什么？', 'calm'), 'calm');
   assert.notDeepEqual(V.prosody('sad'), V.prosody('cheerful'));
 });
+test('Qwen 默认、MOSS 数字句候选和模型记录可稳定回退', () => {
+  assert.equal(V.defaults(0).voiceModel, 'qwen3_tts');
+  assert.equal(V.settings({ voiceModel: 'moss_tts_nano' }).voiceModel, 'moss_tts_nano');
+  assert.equal(V.settings({ voiceModel: 'unknown-model' }).voiceModel, 'qwen3_tts');
+  assert.equal(VoiceModels.chooseModel({ isDenseNumber: true }).id, 'moss_tts_nano');
+  assert.deepEqual(VoiceModels.fallbackOrder('moss_tts_nano').slice(0, 3), [
+    'moss_tts_nano',
+    'qwen3_tts',
+    'edge_neural',
+  ]);
+});
 test('语音地址独立补全、禁止聊天路径和不安全地址', () => {
   for (const suffix of ['', '/', '/v1/'])
     assert.equal(
@@ -91,6 +103,19 @@ test('自然语音 HTTP 返回 MP3、不缓存、生成参数不含聊天身份�
   assert.equal(response.headers.get('cache-control'), 'no-store');
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), audio);
   assert.deepEqual(seen, body);
+});
+test('自然语音把本地模型选择传给运行时并拒绝未知模型', async (t) => {
+  let seen;
+  const { post } = await fixture(t, {
+    synthesizeImpl: async (data) => {
+      seen = data;
+      return audio;
+    },
+  });
+  const response = await post({ ...body, model: 'moss_tts_nano' });
+  assert.equal(response.status, 200);
+  assert.equal(seen.model, 'moss_tts_nano');
+  assert.equal((await post({ ...body, model: 'not-installed-model' })).status, 400);
 });
 test('自然语音临时网络错误有限重试，恢复后返回音频', async () => {
   let calls = 0;

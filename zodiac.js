@@ -207,6 +207,12 @@
         opening,
         aside,
         glyph: String.fromCodePoint(0x2648 + seat) + '︎',
+        evidenceHabit: good,
+        voteChangeCondition: '出现可核对的新票型、行动或前后矛盾时重新评估。',
+        pressureResponse: defense,
+        wolfStrategy: wolf,
+        expressionBoundary: '涉及票数、轮次或座位时说清号码，不把星座或人设当作身份线索。',
+
       }),
   );
   Object.freeze(cast);
@@ -248,13 +254,13 @@
   }
   const path = (id, mode = '') => 'assets/zodiac/' + id + (mode ? '-' + mode : '') + '.webp';
   const rounds = [
-    [60, 100, 160, '依据已有信息给出初步判断，存在疑点时说明依据或验证方法。'],
-    [70, 130, 220, '结合上一轮的发言和票型核对变化，有身份对跳时比较双方依据。'],
-    [80, 160, 280, '串联历轮表态、投票和身份对跳，解释关键矛盾和改票原因。'],
+    [40, 70, 70, '依据已有信息给出初步判断，存在疑点时说明依据或验证方法。'],
+    [60, 100, 100, '结合上一轮的发言和票型核对变化，有身份对跳时比较双方依据。'],
+    [80, 120, 120, '串联历轮表态、投票和身份对跳，解释关键矛盾和改票原因。'],
     [
-      90,
-      190,
-      340,
+      80,
+      150,
+      150,
       '必要时完整盘狼坑，对照票型变化、前后矛盾和不同身份假设，说明哪条证据决定你的选择。',
     ],
   ];
@@ -433,8 +439,36 @@
         .slice(-3),
     };
   }
+  function claimIndex(context) {
+    const speeches = context.speeches || [];
+    return speeches.map((speech) => {
+      const text = String(speech.text || '');
+      const sentences = text.match(/[^。！？!?]+[。！？!?]?/gu) || [text];
+      const coreClaims = sentences.filter(Boolean).slice(0, 3).map((part) => part.trim()).filter(Boolean);
+      const explicit = Array.isArray(speech.evidenceRefs) ? speech.evidenceRefs.filter(Boolean) : [];
+      const inferred = [...text.matchAll(/event[-_]?([0-9]+)/giu)].map((m) => 'event-' + m[1]);
+      const evidenceRefs = [...new Set([...explicit, ...inferred])];
+      const responses = speeches
+        .filter((reply) => reply.sequence > speech.sequence &&
+          new RegExp('(?:回应|回答|解释|反驳|针对).*?' + speech.seat + '\\s*号|(?:^|[^0-9])' + speech.seat + '\\s*号').test(reply.text || ''))
+        .map((reply) => reply.sequence);
+      return {
+        sequence: speech.sequence,
+        seat: speech.seat,
+        round: speech.round,
+        coreClaims,
+        evidenceRefs,
+        responses,
+        newJudgment: /改|重新|更相信|更怀疑|因此|但是|不过|撤回|认可|补充/u.test(text),
+      };
+    });
+  }
+
   function strategy(c, context, task) {
     const role = context.role;
+    const behavior=context.personalityStrategy===false?'':[
+      c.evidenceHabit,c.voteChangeCondition,c.pressureResponse,role==='狼人'?c.wolfStrategy:'',c.expressionBoundary
+    ].filter(Boolean).join(' ');
     const play = {
       狼人: '结合队友与公开身份声明安排掩护和施压，保留悍跳与反向投票的空间。首轮独立选刀，复选再参考首轮意见。',
       守卫: '核对守护记录，结合公开身份声明判断狼队下一步，权衡同守同救风险。',
@@ -444,10 +478,14 @@
       平民: '交叉核对声明、公开票型和改口依据，不要假设隐藏身份。',
     };
     return (
-      (play[role] || '') +
+      (play[role] || '') + behavior +
       (task !== 'speech' ? '你的决策风格：' + (role === '狼人' ? c.wolf : c.good) : '') +
       (['vote', 'speech'].includes(task)
-        ? 'stanceHistory 是本人先前表态的原话索引和近期票型，不代表真实身份或私有事实。核对上下文、引用和假设，优先回应点名。可以依据新信息、重新评估已有证据或承认先前错误来调整判断和改票，说明变化原因，无需等待新增证据。禁止披露内部思考过程。'
+        ? 'stanceHistory 是本人先前表态的原话索引和近期票型，不代表真实身份或私有事实。核对上下文、引用和假设，优先回应点名。可以依据新信息、重新评估已有证据或承认先前错误来调整判断和改票，说明变化原因，无需等待新增证据。禁止披露内部思考过程。' +
+          '已充分回应且本人认可的旧争议可以简短收口，避免轮流复述同一处措辞或认错。出现新的已公开票型或行动后，优先比较谁推动放逐、各自承担的行动风险、可能收益，以及这些信息如何改变先前判断。同票只作为关系线索，结合独立同判、倒钩和好人犯错等解释比较，不能仅凭同票确定阵营。没有已公开票型或有效新线索时，可以直接表态或保留判断，不必虚构证据、制造分歧或追问。' +
+          (role === '狼人'
+            ? '接近终局时，先结合 context.players 中的存活玩家、屠边胜负条件、本人可见私有信息和公开身份声明，比较不同身份说法与当前局面能否相容，再自主选择诈身份、反打或其他路线。公开身份主张可能有诈，不能直接当成真实身份。不要假设未获知的他人身份。仍可认错、撤回身份、改票、弃票或策略性欺骗，无需强制悍跳或套用固定出人结论。'
+            : '')
         : '')
     );
   }
@@ -466,6 +504,10 @@
     const { min, max, limit } = speechPolicy(context);
     if (n > limit)
       return `这段有${n}字，请压缩到${limit}字以内，保留核心推理。一般以${min}–${max}字为宜。`;
+    const opening=text.split(/[，。！？]/u)[0];
+    const prior=context.speeches.find(s=>opening.length>=12&&s.text.split(/[，。！？]/u)[0]===opening);
+    if(prior&&!/因为|改判|但|票型|撤回|复投|回应|刚才|新增|所以/u.test(text.slice(opening.length)))
+      return '开场已出现，直接回应公开事实或简短收口，保留有新依据的同判。';
     const repeated = context.speeches
       .filter((s, i) => s.seat === context.seat || i >= context.speeches.length - 5)
       .find((s) => similar(text, s.text));
@@ -599,6 +641,7 @@
     local,
     similar,
     stanceHistory,
+    claimIndex,
     strategy,
   };
 });

@@ -1,0 +1,59 @@
+{
+  "phase": "ended",
+  "winner": "好人",
+  "perspective": "god",
+  "logs": [
+    {
+      "id": "8686bd4d-4893-41d0-bb5b-ad40f372a138",
+      "publicOrder": 1,
+      "kind": "vote",
+      "text": "8号弃票",
+      "visibility": "public"
+    },
+    {
+      "id": "302282aa-0471-4a8d-9b51-9c8eef7a3ebb",
+      "publicOrder": 2,
+      "kind": "speech",
+      "text": "8号第二轮没有连续弃票",
+      "visibility": "public"
+    },
+    {
+      "id": "6a0d0c72-7280-4654-9b93-e514a90a0b1a",
+      "publicOrder": 3,
+      "kind": "vote-summary",
+      "text": "3号7票出局，8号3票",
+      "visibility": "public"
+    },
+    {
+      "id": "g2-reveal",
+      "publicOrder": 4,
+      "kind": "reveal",
+      "text": "终局公开身份",
+      "visibility": "public"
+    }
+  ],
+  "speeches": [
+    {
+      "id": "gemini-claim",
+      "publicOrder": 2,
+      "seat": 3,
+      "text": "8号连续弃票",
+      "evidenceRefs": ["8686bd4d-4893-41d0-bb5b-ad40f372a138", "302282aa-0471-4a8d-9b51-9c8eef7a3ebb"]
+    }
+  ],
+  "scoringEvents": [
+    {
+      "id": "wolf-votes",
+      "kind": "vote-summary",
+      "wolfSeats": [3, 10, 11],
+      "target": 8,
+      "evidenceRefs": ["6a0d0c72-7280-4654-9b93-e514a90a0b1a"]
+    },
+    {
+      "id": "ordinary-votes",
+      "kind": "vote-summary",
+      "target": 8,
+      "evidenceRefs": ["6a0d0c72-7280-4654-9b93-e514a90a0b1a"]
+    }
+  ]
+}

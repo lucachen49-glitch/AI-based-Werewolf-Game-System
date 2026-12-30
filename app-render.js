@@ -378,7 +378,10 @@ function renderPlayers() {
       if (Zodiac) {
         const c = Zodiac.cast[i],
           hidden = publicNight() || publicSettlement();
-        const status = hidden && p.alive ? '' : state;
+        const emotion = speaking && bubble?.kind==='dialogue' && !hidden ?
+          globalThis.NightfallEmotion?.deriveEmotion({text:bubble.caption,enabled:$('emotionEnabled')?.checked!==false}) : null;
+        const expression=({suspicious:'追问',surprised:'惊讶',tense:'紧张',hurt:'委屈',smug:'得意'})[emotion];
+        const status = hidden && p.alive ? '' : expression || state;
         const image = failedPortraits.has(c.id)
           ? esc(c.glyph)
           : '<img src="' +
@@ -965,6 +968,7 @@ function switchView(next) {
     renderLibrary();
     void refreshRecordings();
   }
+  if (next === 'production' && typeof openProductionStudio === 'function') openProductionStudio();
   document.querySelectorAll('.content').forEach((x) => x.classList.add('hidden'));
   $(next + 'View').classList.remove('hidden');
   document

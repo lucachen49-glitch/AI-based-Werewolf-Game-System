@@ -519,6 +519,15 @@ function fillVoiceForm(profile, seat) {
   $('playerVoiceInput').innerHTML = Voices.voices
     .map((v) => `<option value="${esc(v.id)}">${esc(v.name)}</option>`)
     .join('');
+  const models = $('voiceLocalModelInput');
+  models.replaceChildren?.(
+    ...Object.entries(Voices.voiceModels).map(([id, model]) => {
+      const option = document.createElement('option');
+      option.value = id;
+      option.textContent = model.name + ' · ' + model.status;
+      return option;
+    }),
+  );
   // eslint-disable-next-line no-unsanitized/property -- Values are escaped or come from local render helpers that escape dynamic content.
   $('voiceStyleInput').innerHTML = Object.entries(Voices.styles)
     .map(([id, s]) => `<option value="${esc(id)}">${esc(s.name)}</option>`)
@@ -526,6 +535,7 @@ function fillVoiceForm(profile, seat) {
   for (const [id, key] of [
     ['voiceProviderInput', 'voiceProvider'],
     ['playerVoiceInput', 'voice'],
+    ['voiceLocalModelInput', 'voiceModel'],
     ['voiceStyleInput', 'voiceStyle'],
     ['voiceSpeedInput', 'voiceSpeed'],
     ['voiceEndpointInput', 'voiceEndpoint'],
@@ -563,7 +573,10 @@ function voiceForm() {
     voiceStyle: automatic ? stored.voiceStyle : $('voiceStyleInput').value,
     voiceSpeed: automatic ? stored.voiceSpeed : Number($('voiceSpeedInput').value),
     voiceEndpoint: $('voiceEndpointInput').value.trim(),
-    voiceModel: $('voiceModelInput').value.trim(),
+    voiceModel:
+      $('voiceProviderInput').value === 'neural'
+        ? $('voiceLocalModelInput').value
+        : $('voiceModelInput').value.trim(),
     voiceApiVoice: $('voiceApiVoiceInput').value.trim(),
     voiceKey: $('voiceKeyInput').value.trim(),
     rememberVoiceKey: $('rememberVoiceKeyInput').checked,

@@ -632,4 +632,5 @@ if (typeof initStory === 'function') initStory();
 if (typeof initRecording === 'function') initRecording();
 if (typeof initStudio === 'function') initStudio();
 if (typeof initLibrary === 'function') initLibrary();
+if (typeof initProductionStudio === 'function') initProductionStudio();
 void restoreAgentProfiles();
